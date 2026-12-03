@@ -1,0 +1,345 @@
+"use client";
+
+import { useState } from "react";
+import { Check, Copy, PenLine, Route, Trash2 } from "lucide-react";
+import { MathUtils } from "three";
+import { NumberField } from "@/components/ui/NumberField";
+import { Checkbox, Section } from "@/components/ui/Section";
+import { addStrip, deleteSelected, duplicateSelected } from "@/lib/editorActions";
+import { createTrajectory, framesForSpeed, getPathCurve, PATH_SPEEDS } from "@/lib/trajectory";
+import { useAssetStore } from "@/store/assetStore";
+import { useEditorStore } from "@/store/editorStore";
+import { useSceneStore } from "@/store/sceneStore";
+import type { ModelObject, SceneObject, Vec3 } from "@/types/scene";
+
+const AXES = [
+  { label: "X", className: "text-[#ff5a6e]" },
+  { label: "Y", className: "text-[#9be22d]" },
+  { label: "Z", className: "text-[#4f9dff]" },
+] as const;
+
+interface Vec3RowProps {
+  title: string;
+  value: Vec3;
+  onChange: (v: Vec3) => void;
+  step: number;
+  precision: number;
+  suffix?: string;
+}
+
+function Vec3Row({ title, value, onChange, step, precision, suffix }: Vec3RowProps) {
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-[11px] text-ed-muted">{title}</span>
+      {AXES.map((axis, i) => (
+        <NumberField
+          key={axis.label}
+          label={axis.label}
+          labelClassName={axis.className}
+          value={value[i]}
+          step={step}
+          precision={precision}
+          suffix={suffix}
+          onChange={(n) => {
+            const next: Vec3 = [...value];
+            next[i] = n;
+            onChange(next);
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
+function NameField({ obj }: { obj: SceneObject }) {
+  const renameObject = useSceneStore((s) => s.renameObject);
+  const [draft, setDraft] = useState<string | null>(null);
+
+  const commit = () => {
+    const name = draft?.trim();
+    if (name && name !== obj.name) renameObject(obj.id, name);
+    setDraft(null);
+  };
+
+  return (
+    <input
+      aria-label="Object name"
+      className="h-6 w-full rounded bg-ed-field px-2 text-xs text-ed-text outline-none ring-ed-accent focus:ring-1"
+      value={draft ?? obj.name}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape") {
+          const input = e.currentTarget;
+          setDraft(null);
+          // Blur after the reset renders, so commit() sees no draft.
+          requestAnimationFrame(() => input.blur());
+        }
+      }}
+    />
+  );
+}
+
+const smallBtn =
+  "flex h-6 flex-1 items-center justify-center gap-1 rounded bg-ed-field px-2 text-[11px] text-ed-text hover:bg-ed-hover";
+
+/** For characters: play a (walk/run) clip in place for exactly the path's duration. */
+function PathAnimation({ obj }: { obj: ModelObject }) {
+  const clips = useAssetStore((s) => s.models[obj.modelId]?.clips) ?? [];
+  const [clip, setClip] = useState("");
+  const path = obj.path;
+  if (!path || !clips.length) return null;
+  const chosen = clip || (clips.find((c) => /walk|run|yur/i.test(c.name)) ?? clips[0]).name;
+
+  return (
+    <div className="flex items-center gap-1.5">
+      <select
+        aria-label="Animation while moving"
+        className="h-6 min-w-0 flex-1 rounded bg-ed-field px-1.5 text-[11px] text-ed-text outline-none"
+        value={chosen}
+        onChange={(e) => setClip(e.target.value)}
+      >
+        {clips.map((c) => (
+          <option key={c.name} value={c.name}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        className={smallBtn}
+        title="Add this animation (looping, in place) for the whole path"
+        onClick={() =>
+          addStrip(obj.id, chosen, {
+            startFrame: path.startFrame,
+            length: path.endFrame - path.startFrame,
+            loop: true,
+            inPlace: true,
+          })
+        }
+      >
+        Animate along
+      </button>
+    </div>
+  );
+}
+
+/** Trajectory: draw a path on the ground that the object follows over the timeline. */
+function PathSection({ obj }: { obj: SceneObject }) {
+  const setPath = useSceneStore((s) => s.setPath);
+  const drawing = useEditorStore((s) => s.drawingPathFor === obj.id);
+  const setDrawingPathFor = useEditorStore((s) => s.setDrawingPathFor);
+  const path = obj.path;
+  const curve = path ? getPathCurve(path) : null;
+
+  const startDrawing = (tool: "points" | "freehand") => {
+    const ed = useEditorStore.getState();
+    const fresh = createTrajectory(ed.frameStart, Math.min(ed.frameEnd, ed.frameStart + 5 * ed.fps));
+    // A new freehand stroke replaces the old path (keeping its timing settings).
+    if (!path) setPath(obj.id, fresh);
+    else if (tool === "freehand") setPath(obj.id, { ...path, points: [] });
+    setDrawingPathFor(obj.id, tool);
+  };
+  const tool = useEditorStore((s) => s.pathTool);
+
+  return (
+    <Section title="Trajectory" defaultOpen={!!path}>
+      <div className="flex gap-1.5">
+        {drawing ? (
+          <button
+            type="button"
+            onClick={() => setDrawingPathFor(null)}
+            className={`${smallBtn} bg-ed-accent text-white hover:bg-ed-accent`}
+          >
+            <Check size={13} />
+            Finish
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => startDrawing("freehand")}
+              className={smallBtn}
+              title="Hold the left mouse button and draw the path on the ground"
+            >
+              <PenLine size={13} />
+              Draw
+            </button>
+            <button
+              type="button"
+              onClick={() => startDrawing("points")}
+              className={smallBtn}
+              title="Click the ground to place points; drag points to adjust"
+            >
+              <Route size={13} />
+              {path?.points.length ? "Edit points" : "Points"}
+            </button>
+          </>
+        )}
+        {path && (
+          <button
+            type="button"
+            title="Remove path"
+            aria-label="Remove path"
+            onClick={() => {
+              if (drawing) setDrawingPathFor(null);
+              setPath(obj.id, null);
+            }}
+            className="rounded px-1.5 text-ed-muted hover:bg-red-500/20 hover:text-red-300"
+          >
+            <Trash2 size={13} />
+          </button>
+        )}
+      </div>
+      {drawing && tool === "freehand" && (
+        <p className="text-[10px] leading-relaxed text-ed-muted">
+          Hold the left mouse button and draw on the ground. Releasing finishes the path and adds keyframes to the
+          timeline.
+        </p>
+      )}
+      {drawing && tool === "points" && (
+        <p className="text-[10px] leading-relaxed text-ed-muted">
+          Click the ground to add a point after the selected one (green = start, orange = selected). Drag points to move
+          them, X removes the selected point, Enter finishes.
+        </p>
+      )}
+      {path && (
+        <>
+          <p className="text-[10px] text-ed-muted">
+            {path.points.length} points · {curve ? curve.getLength().toFixed(1) : "0"} m
+          </p>
+          <div className="grid grid-cols-2 gap-1.5">
+            <NumberField
+              label="Start"
+              value={path.startFrame}
+              step={1}
+              precision={0}
+              onChange={(f) => setPath(obj.id, { ...path, startFrame: Math.round(f) })}
+            />
+            <NumberField
+              label="End"
+              value={path.endFrame}
+              step={1}
+              precision={0}
+              onChange={(f) => setPath(obj.id, { ...path, endFrame: Math.max(path.startFrame + 1, Math.round(f)) })}
+            />
+          </div>
+          <Checkbox
+            label="Face direction"
+            checked={path.faceDirection}
+            onChange={(faceDirection) => setPath(obj.id, { ...path, faceDirection })}
+          />
+          <Checkbox
+            label="Auto keyframes on timeline"
+            checked={path.autoKeys !== false}
+            onChange={(autoKeys) => setPath(obj.id, { ...path, autoKeys })}
+          />
+          <Checkbox
+            label="Ease in / out"
+            checked={!!path.ease}
+            onChange={(ease) => setPath(obj.id, { ...path, ease })}
+          />
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] text-ed-muted">Time it:</span>
+            {(["walk", "run"] as const).map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                className={smallBtn}
+                disabled={!curve}
+                title={`${PATH_SPEEDS[kind]} m/s`}
+                onClick={() => {
+                  const fps = useEditorStore.getState().fps;
+                  setPath(obj.id, { ...path, endFrame: path.startFrame + framesForSpeed(path, PATH_SPEEDS[kind], fps) });
+                }}
+              >
+                {kind === "walk" ? "Walk" : "Run"}
+              </button>
+            ))}
+          </div>
+          {obj.type === "model" && <PathAnimation obj={obj} />}
+        </>
+      )}
+    </Section>
+  );
+}
+
+/** Object tab: name, duplicate/delete and transform. */
+export function ObjectTab({ obj }: { obj: SceneObject }) {
+  const updateTransform = useSceneStore((s) => s.updateTransform);
+  const setShadowFlags = useSceneStore((s) => s.setShadowFlags);
+  const rotationDeg = obj.rotation.map((r) => MathUtils.radToDeg(r)) as Vec3;
+
+  return (
+    <div className="flex flex-col gap-2 p-2">
+      <div className="flex items-center gap-1.5 px-0.5 pb-1">
+        <NameField obj={obj} />
+        <button
+          type="button"
+          title="Duplicate (Shift+D)"
+          aria-label="Duplicate"
+          onClick={duplicateSelected}
+          className="rounded p-1 text-ed-muted hover:bg-ed-hover hover:text-ed-text"
+        >
+          <Copy size={14} />
+        </button>
+        <button
+          type="button"
+          title="Delete (X)"
+          aria-label="Delete"
+          onClick={deleteSelected}
+          className="rounded p-1 text-ed-muted hover:bg-red-500/20 hover:text-red-300"
+        >
+          <Trash2 size={14} />
+        </button>
+      </div>
+
+      <Section title="Transform">
+        <Vec3Row
+          title="Location"
+          value={obj.position}
+          step={0.01}
+          precision={3}
+          suffix=" m"
+          onChange={(position) => updateTransform(obj.id, { position })}
+        />
+        <Vec3Row
+          title="Rotation"
+          value={rotationDeg}
+          step={0.5}
+          precision={1}
+          suffix="°"
+          onChange={(deg) => updateTransform(obj.id, { rotation: deg.map((d) => MathUtils.degToRad(d)) as Vec3 })}
+        />
+        {/* Scale has no effect on lights and cameras */}
+        {obj.type !== "light" && obj.type !== "camera" && (
+          <Vec3Row
+            title="Scale"
+            value={obj.scale}
+            step={0.01}
+            precision={3}
+            onChange={(scale) => updateTransform(obj.id, { scale })}
+          />
+        )}
+      </Section>
+
+      <PathSection obj={obj} />
+
+      {obj.type === "mesh" && (
+        <Section title="Shadows">
+          <Checkbox
+            label="Cast Shadows"
+            checked={obj.castShadow}
+            onChange={(castShadow) => setShadowFlags(obj.id, { castShadow })}
+          />
+          <Checkbox
+            label="Receive Shadows"
+            checked={obj.receiveShadow}
+            onChange={(receiveShadow) => setShadowFlags(obj.id, { receiveShadow })}
+          />
+        </Section>
+      )}
+    </div>
+  );
+}

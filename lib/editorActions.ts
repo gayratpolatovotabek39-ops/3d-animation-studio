@@ -1,0 +1,281 @@
+import { createLightProps, LIGHT_LABELS, LIGHT_PRESETS, rotationAimingAt } from "@/lib/lights";
+import { createDefaultMaterial } from "@/lib/materials/presets";
+import { isEnvAsset, type EnvAssetType } from "@/lib/assets/environment";
+import type {
+  CameraObject,
+  ClipStrip,
+  LightKind,
+  LightObject,
+  MeshObject,
+  ModelObject,
+  PrimitiveType,
+  SceneObject,
+  Vec3,
+} from "@/types/scene";
+import { withKeyframe } from "@/lib/animation";
+import { DEFAULT_FOV, lookRotation, newAimKey, pointAhead } from "@/lib/camera";
+import { newStrip } from "@/lib/models/strips";
+import { useAssetStore } from "@/store/assetStore";
+import { useEditorStore } from "@/store/editorStore";
+import { useSceneStore } from "@/store/sceneStore";
+import { useSelectionStore } from "@/store/selectionStore";
+
+/**
+ * Editor commands that touch more than one store. UI (menus, shortcuts,
+ * library) calls these instead of the stores directly, which gives the
+ * undo/redo history a single place to hook into later.
+ */
+
+const PRIMITIVE_DEFAULTS: Record<PrimitiveType, { name: string; position: Vec3; rotation: Vec3 }> = {
+  box: { name: "Cube", position: [0, 0.5, 0], rotation: [0, 0, 0] },
+  sphere: { name: "Sphere", position: [0, 0.5, 0], rotation: [0, 0, 0] },
+  cylinder: { name: "Cylinder", position: [0, 0.5, 0], rotation: [0, 0, 0] },
+  cone: { name: "Cone", position: [0, 0.5, 0], rotation: [0, 0, 0] },
+  // Torus lies flat on the ground.
+  torus: { name: "Torus", position: [0, 0.15, 0], rotation: [-Math.PI / 2, 0, 0] },
+  plane: { name: "Plane", position: [0, 0, 0], rotation: [-Math.PI / 2, 0, 0] },
+  // Environment assets have their origin on the ground.
+  pine: { name: "Pine Tree", position: [0, 0, 0], rotation: [0, 0, 0] },
+  oak: { name: "Oak Tree", position: [0, 0, 0], rotation: [0, 0, 0] },
+  bush: { name: "Bush", position: [0, 0, 0], rotation: [0, 0, 0] },
+  rock: { name: "Rock", position: [0, 0, 0], rotation: [0, 0, 0] },
+  grass: { name: "Grass", position: [0, 0, 0], rotation: [0, 0, 0] },
+  flowers: { name: "Flowers", position: [0, 0, 0], rotation: [0, 0, 0] },
+};
+
+/** Material for environment assets: white so the built-in vertex colors show unchanged. */
+function envMaterial() {
+  return { ...createDefaultMaterial(), color: "#ffffff", roughness: 0.9, metalness: 0 };
+}
+
+/**
+ * Scatter several copies of an environment asset around a spot, with random
+ * rotation and size so they don't look copy-pasted (Chizma Sahna's plant brush, simplified).
+ */
+export function scatterEnvAsset(type: EnvAssetType, count: number, radius: number) {
+  const { addObject } = useSceneStore.getState();
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * radius;
+    const s = 0.75 + Math.random() * 0.5;
+    addObject({
+      id: newId(),
+      name: uniqueName(PRIMITIVE_DEFAULTS[type].name),
+      type: "mesh",
+      geometry: type,
+      position: [+(Math.cos(a) * d).toFixed(2), 0, +(Math.sin(a) * d).toFixed(2)],
+      rotation: [0, Math.random() * Math.PI * 2, 0],
+      scale: [s, s, s],
+      material: envMaterial(),
+      visible: true,
+      castShadow: true,
+      receiveShadow: type !== "grass" && type !== "flowers",
+    });
+  }
+}
+
+function newId() {
+  return `obj-${crypto.randomUUID().slice(0, 8)}`;
+}
+
+/** Blender-style unique names: "Cube", "Cube.001", "Cube.002"… */
+export function uniqueName(base: string): string {
+  const root = base.replace(/\.\d{3}$/, "");
+  const taken = new Set(Object.values(useSceneStore.getState().objects).map((o) => o.name));
+  if (!taken.has(root)) return root;
+  for (let i = 1; ; i++) {
+    const candidate = `${root}.${String(i).padStart(3, "0")}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+export function addPrimitive(geometry: PrimitiveType) {
+  const d = PRIMITIVE_DEFAULTS[geometry];
+  const obj: MeshObject = {
+    id: newId(),
+    name: uniqueName(d.name),
+    type: "mesh",
+    geometry,
+    position: [...d.position],
+    // Environment assets get a random heading so repeated adds look varied.
+    rotation: isEnvAsset(geometry) ? [0, Math.random() * Math.PI * 2, 0] : [...d.rotation],
+    scale: [1, 1, 1],
+    material: isEnvAsset(geometry) ? envMaterial() : createDefaultMaterial(),
+    visible: true,
+    castShadow: true,
+    receiveShadow: true,
+  };
+  useSceneStore.getState().addObject(obj);
+  useSelectionStore.getState().select(obj.id);
+}
+
+const LIGHT_POSITIONS: Record<LightKind, Vec3> = {
+  sun: [3, 8, 4],
+  point: [1.5, 2.5, 1.5],
+  spot: [2.5, 4, 2.5],
+};
+
+export function addLight(kind: LightKind) {
+  const position = LIGHT_POSITIONS[kind];
+  const obj: LightObject = {
+    id: newId(),
+    name: uniqueName(LIGHT_LABELS[kind]),
+    type: "light",
+    position: [...position],
+    // Sun and spot aim at the origin; point lights have no direction.
+    rotation: kind === "point" ? [0, 0, 0] : rotationAimingAt(position),
+    scale: [1, 1, 1],
+    visible: true,
+    light: createLightProps(kind),
+  };
+  useSceneStore.getState().addObject(obj);
+  useSelectionStore.getState().select(obj.id);
+}
+
+/** Add a ready-made light (bulb, candle, siren…). Spot presets point straight down. */
+export function addLightPreset(presetId: string) {
+  const preset = LIGHT_PRESETS.find((p) => p.id === presetId);
+  if (!preset) return;
+  const obj: LightObject = {
+    id: newId(),
+    name: uniqueName(preset.name),
+    type: "light",
+    position: [0, preset.height, 0],
+    rotation: [0, 0, 0], // local -Y = down
+    scale: [1, 1, 1],
+    visible: true,
+    light: { ...createLightProps(preset.props.kind), ...preset.props },
+  };
+  useSceneStore.getState().addObject(obj);
+  useSelectionStore.getState().select(obj.id);
+}
+
+/** Add a camera looking at the origin; the first camera becomes the render camera. */
+export function addCamera() {
+  const position: Vec3 = [7, 3, 7];
+  const obj: CameraObject = {
+    id: newId(),
+    name: uniqueName("Camera"),
+    type: "camera",
+    position,
+    rotation: lookRotation(position, [0, 0.8, 0]),
+    scale: [1, 1, 1],
+    visible: true,
+    fov: DEFAULT_FOV,
+    aims: [],
+  };
+  const scene = useSceneStore.getState();
+  scene.addObject(obj);
+  if (!getSceneActiveCamera()) scene.updateWorld({ activeCamera: obj.id });
+  useSelectionStore.getState().select(obj.id);
+}
+
+function getSceneActiveCamera() {
+  const { world, objects } = useSceneStore.getState();
+  return world.activeCamera && objects[world.activeCamera]?.type === "camera" ? world.activeCamera : null;
+}
+
+/** Add or replace the aim key at the current frame. */
+export function addAimKey(cameraId: string, targetId: string | null) {
+  const cam = useSceneStore.getState().objects[cameraId];
+  if (cam?.type !== "camera") return;
+  const frame = useEditorStore.getState().currentFrame;
+  const aims = [...cam.aims.filter((a) => a.frame !== frame), newAimKey(frame, targetId, pointAhead(cam))];
+  useSceneStore.getState().updateCamera(cameraId, { aims: aims.sort((a, b) => a.frame - b.frame) });
+}
+
+/** Place a new instance of an imported model at the origin and select it. */
+export function addModelInstance(modelId: string) {
+  const asset = useAssetStore.getState().models[modelId];
+  if (!asset) return;
+  const obj: ModelObject = {
+    id: newId(),
+    name: uniqueName(asset.name),
+    type: "model",
+    modelId,
+    position: [0, 0, 0],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+    visible: true,
+    castShadow: true,
+    receiveShadow: true,
+    strips: [],
+  };
+  useSceneStore.getState().addObject(obj);
+  useSelectionStore.getState().select(obj.id);
+}
+
+/** Add an animation strip to a model at the current frame (one clip-length long). */
+export function addStrip(objectId: string, clip: string, extra: Partial<ClipStrip> = {}) {
+  const obj = useSceneStore.getState().objects[objectId];
+  if (obj?.type !== "model") return;
+  const ed = useEditorStore.getState();
+  const info = useAssetStore.getState().models[obj.modelId]?.clips.find((c) => c.name === clip);
+  const length = extra.length ?? Math.max(ed.fps, Math.round((info?.duration ?? 1) * ed.fps));
+  const strip = newStrip(clip, extra.startFrame ?? ed.currentFrame, length, extra);
+  useSceneStore.getState().setStrips(objectId, [...obj.strips, strip]);
+}
+
+export function updateStrip(objectId: string, stripId: string, patch: Partial<ClipStrip>) {
+  const obj = useSceneStore.getState().objects[objectId];
+  if (obj?.type !== "model") return;
+  useSceneStore.getState().setStrips(
+    objectId,
+    obj.strips.map((s) => (s.id === stripId ? { ...s, ...patch } : s)),
+  );
+}
+
+export function removeStrip(objectId: string, stripId: string) {
+  const obj = useSceneStore.getState().objects[objectId];
+  if (obj?.type !== "model") return;
+  useSceneStore.getState().setStrips(objectId, obj.strips.filter((s) => s.id !== stripId));
+}
+
+/** Key the selected object's transform at the current frame (Blender: I). */
+export function insertKeyframe(id = useSelectionStore.getState().selectedId) {
+  const obj = id ? useSceneStore.getState().objects[id] : undefined;
+  if (!obj) return;
+  const frame = useEditorStore.getState().currentFrame;
+  useSceneStore.getState().setKeyframes(obj.id, withKeyframe(obj, frame));
+}
+
+/** Remove the selected object's key at the current frame (Blender: Alt+I). */
+export function deleteKeyframe() {
+  const id = useSelectionStore.getState().selectedId;
+  const obj = id ? useSceneStore.getState().objects[id] : undefined;
+  if (!obj?.keyframes?.length) return;
+  const frame = useEditorStore.getState().currentFrame;
+  useSceneStore.getState().setKeyframes(obj.id, obj.keyframes.filter((k) => k.frame !== frame));
+}
+
+/** Called after an interactive transform: with auto-key on, record it. */
+export function autoKeyIfEnabled(id: string) {
+  if (useEditorStore.getState().autoKey) insertKeyframe(id);
+}
+
+/** Switch every light in the scene on or off. */
+export function setAllLightsOn(on: boolean) {
+  const { objects, updateLight } = useSceneStore.getState();
+  for (const obj of Object.values(objects)) if (obj.type === "light") updateLight(obj.id, { on });
+}
+
+export function deleteSelected() {
+  const { selectedId, select } = useSelectionStore.getState();
+  if (!selectedId) return;
+  useSceneStore.getState().removeObject(selectedId);
+  select(null);
+}
+
+export function duplicateSelected() {
+  const { selectedId, select } = useSelectionStore.getState();
+  const source = selectedId ? useSceneStore.getState().objects[selectedId] : undefined;
+  if (!source) return;
+  const copy: SceneObject = {
+    ...structuredClone(source),
+    id: newId(),
+    name: uniqueName(source.name),
+    // Offset so the copy is visible next to the original.
+    position: [source.position[0] + 1, source.position[1], source.position[2]],
+  };
+  useSceneStore.getState().addObject(copy);
+  select(copy.id);
+}

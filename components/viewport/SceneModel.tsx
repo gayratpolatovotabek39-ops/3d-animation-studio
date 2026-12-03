@@ -1,0 +1,129 @@
+"use client";
+
+import { Component, memo, Suspense, use, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useThree, type ThreeEvent } from "@react-three/fiber";
+import { AnimationMixer, Box3, Vector3, type Group, type Mesh, type Object3D } from "three";
+import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
+import { inPlaceClip, loadModelAsset, type LoadedModel } from "@/lib/models/modelLoader";
+import { evaluateStrips } from "@/lib/models/strips";
+import { useAssetStore } from "@/store/assetStore";
+import { useEditorStore } from "@/store/editorStore";
+import { useSelectionStore } from "@/store/selectionStore";
+import type { ModelAsset, ModelObject } from "@/types/scene";
+import { TransformGizmo } from "./TransformGizmo";
+
+const SELECTION_COLOR = "#f29d49";
+
+/** A broken file shouldn't take the whole viewport down. */
+class ModelErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? (
+      <mesh position-y={0.5}>
+        <boxGeometry />
+        <meshBasicMaterial color="#c0392b" wireframe />
+      </mesh>
+    ) : (
+      this.props.children
+    );
+  }
+}
+
+/** Plays the object's animation strips at the current timeline frame. */
+function useStripAnimation(root: Object3D, loaded: LoadedModel, obj: ModelObject) {
+  const frame = useEditorStore((s) => s.currentFrame);
+  const fps = useEditorStore((s) => s.fps);
+  const invalidate = useThree((s) => s.invalidate);
+  const mixer = useMemo(() => new AnimationMixer(root), [root]);
+  useEffect(() => () => void mixer.stopAllAction(), [mixer]);
+
+  useEffect(() => {
+    const poses = evaluateStrips(obj.strips, frame, fps, (name) => loaded.clips.get(name)?.duration ?? 0);
+    mixer.stopAllAction();
+    for (const p of poses) {
+      const base = loaded.clips.get(p.strip.clip);
+      if (!base) continue;
+      const action = mixer.clipAction(p.strip.inPlace ? inPlaceClip(base) : base);
+      action.reset().play();
+      action.time = p.time;
+      action.setEffectiveWeight(p.weight);
+    }
+    mixer.update(0);
+    invalidate();
+  }, [mixer, loaded, obj.strips, frame, fps, invalidate]);
+}
+
+function ModelContent({ asset, obj, selected }: { asset: ModelAsset; obj: ModelObject; selected: boolean }) {
+  const loaded = use(loadModelAsset(asset));
+  // Each instance gets its own copy (skinned meshes need SkeletonUtils.clone).
+  const root = useMemo(() => cloneSkinned(loaded.scene), [loaded]);
+  const bounds = useMemo(() => {
+    const b = new Box3().setFromObject(root);
+    return { size: b.getSize(new Vector3()), center: b.getCenter(new Vector3()) };
+  }, [root]);
+
+  useEffect(() => {
+    root.traverse((o) => {
+      const m = o as Mesh;
+      if (!m.isMesh) return;
+      m.castShadow = obj.castShadow;
+      m.receiveShadow = obj.receiveShadow;
+      m.frustumCulled = false; // skinned bounds don't follow the animation
+    });
+  }, [root, obj.castShadow, obj.receiveShadow]);
+
+  useStripAnimation(root, loaded, obj);
+
+  return (
+    <group scale={asset.baseScale} position-y={asset.groundOffset}>
+      <primitive object={root} />
+      {selected && (
+        <mesh position={bounds.center} userData={{ editorOnly: true }} raycast={() => null}>
+          <boxGeometry args={[bounds.size.x, bounds.size.y, bounds.size.z]} />
+          <meshBasicMaterial color={SELECTION_COLOR} wireframe transparent opacity={0.6} />
+        </mesh>
+      )}
+    </group>
+  );
+}
+
+/** An imported model placed in the scene. */
+export const SceneModel = memo(function SceneModel({ obj }: { obj: ModelObject }) {
+  const selected = useSelectionStore((s) => s.selectedId === obj.id);
+  const asset = useAssetStore((s) => s.models[obj.modelId]);
+  const [group, setGroup] = useState<Group | null>(null);
+
+  const onClick = (e: ThreeEvent<MouseEvent>) => {
+    if (!obj.visible) return;
+    e.stopPropagation();
+    const sel = useSelectionStore.getState();
+    if (e.delta > 2 || sel.isTransforming) return;
+    sel.select(obj.id);
+  };
+
+  return (
+    <>
+      <group
+        ref={setGroup}
+        name={obj.name}
+        position={obj.position}
+        rotation={obj.rotation}
+        scale={obj.scale}
+        visible={obj.visible}
+        onClick={onClick}
+      >
+        {asset ? (
+          <ModelErrorBoundary>
+            <Suspense fallback={null}>
+              <ModelContent asset={asset} obj={obj} selected={selected} />
+            </Suspense>
+          </ModelErrorBoundary>
+        ) : null}
+      </group>
+      {selected && obj.visible && group && <TransformGizmo id={obj.id} object={group} />}
+    </>
+  );
+});

@@ -1,0 +1,174 @@
+import { create } from "zustand";
+import { createDefaultWorld, createLightProps, rotationAimingAt } from "@/lib/lights";
+import { createDefaultMaterial } from "@/lib/materials/presets";
+import { bakePathKeys } from "@/lib/trajectory";
+import type {
+  CameraObject,
+  ClipStrip,
+  Keyframe,
+  ModelObject,
+  LightObject,
+  LightProps,
+  MaterialProps,
+  MeshObject,
+  SceneObject,
+  Trajectory,
+  Vec3,
+  WorldSettings,
+} from "@/types/scene";
+
+export interface TransformPatch {
+  position?: Vec3;
+  rotation?: Vec3;
+  scale?: Vec3;
+}
+
+export interface ShadowFlags {
+  castShadow?: boolean;
+  receiveShadow?: boolean;
+}
+
+interface SceneState {
+  /** Objects keyed by id for O(1) lookup. */
+  objects: Record<string, SceneObject>;
+  /** Display / outliner order. */
+  order: string[];
+  world: WorldSettings;
+
+  addObject: (obj: SceneObject) => void;
+  removeObject: (id: string) => void;
+  updateTransform: (id: string, patch: TransformPatch) => void;
+  renameObject: (id: string, name: string) => void;
+  toggleVisibility: (id: string) => void;
+
+  // Mesh-only
+  updateMaterial: (id: string, patch: Partial<MaterialProps>) => void;
+  /** Replace the whole material (used when applying presets). */
+  setMaterial: (id: string, material: MaterialProps) => void;
+  setShadowFlags: (id: string, flags: ShadowFlags) => void;
+
+  // Light-only
+  updateLight: (id: string, patch: Partial<LightProps>) => void;
+
+  setKeyframes: (id: string, keyframes: Keyframe[]) => void;
+  /** Model-only: replace the animation strips. */
+  setStrips: (id: string, strips: ClipStrip[]) => void;
+  setModelShadows: (id: string, flags: ShadowFlags) => void;
+  /** Camera-only: lens (fov) and aim keys. */
+  updateCamera: (id: string, patch: Partial<Pick<CameraObject, "fov" | "aims">>) => void;
+  /** Set or clear an object's trajectory. */
+  setPath: (id: string, path: Trajectory | null) => void;
+
+  updateWorld: (patch: Partial<WorldSettings>) => void;
+
+  /** Replace the whole scene (project open / new). */
+  loadScene: (data: SceneData) => void;
+}
+
+export interface SceneData {
+  objects: Record<string, SceneObject>;
+  order: string[];
+  world: WorldSettings;
+}
+
+/** The starting scene: a cube and a sun. */
+export function createDefaultScene(): SceneData {
+  return {
+    objects: { [defaultCube.id]: structuredClone(defaultCube), [defaultSun.id]: structuredClone(defaultSun) },
+    order: [defaultCube.id, defaultSun.id],
+    world: createDefaultWorld(),
+  };
+}
+
+// Fixed ids so server and client render identically (no hydration mismatch).
+const defaultCube: MeshObject = {
+  id: "obj-cube",
+  name: "Cube",
+  type: "mesh",
+  geometry: "box",
+  position: [0, 0.5, 0],
+  rotation: [0, 0, 0],
+  scale: [1, 1, 1],
+  material: createDefaultMaterial(),
+  visible: true,
+  castShadow: true,
+  receiveShadow: true,
+};
+
+const sunPosition: Vec3 = [-3, 8, 5];
+const defaultSun: LightObject = {
+  id: "obj-sun",
+  name: "Sun",
+  type: "light",
+  position: sunPosition,
+  rotation: rotationAimingAt(sunPosition),
+  scale: [1, 1, 1],
+  visible: true,
+  light: createLightProps("sun"),
+};
+
+type Patchable = Pick<SceneState, "objects">;
+
+/** Replace a single object immutably; returns unchanged state if id is unknown or fn returns null. */
+function patchObject(state: Patchable, id: string, fn: (obj: SceneObject) => SceneObject | null) {
+  const obj = state.objects[id];
+  const next = obj ? fn(obj) : null;
+  if (!next) return state;
+  return { objects: { ...state.objects, [id]: next } };
+}
+
+const onlyMesh = (fn: (obj: MeshObject) => MeshObject) => (obj: SceneObject) =>
+  obj.type === "mesh" ? fn(obj) : null;
+const onlyLight = (fn: (obj: LightObject) => LightObject) => (obj: SceneObject) =>
+  obj.type === "light" ? fn(obj) : null;
+const onlyCamera = (fn: (obj: CameraObject) => CameraObject) => (obj: SceneObject) =>
+  obj.type === "camera" ? fn(obj) : null;
+const onlyModel =(fn: (obj: ModelObject) => ModelObject) => (obj: SceneObject) =>
+  obj.type === "model" ? fn(obj) : null;
+
+export const useSceneStore = create<SceneState>()((set) => ({
+  ...createDefaultScene(),
+
+  loadScene: (data) => set({ objects: data.objects, order: data.order, world: data.world }),
+
+  addObject: (obj) =>
+    set((s) => ({ objects: { ...s.objects, [obj.id]: obj }, order: [...s.order, obj.id] })),
+
+  removeObject: (id) =>
+    set((s) => {
+      if (!s.objects[id]) return s;
+      const objects = { ...s.objects };
+      delete objects[id];
+      return { objects, order: s.order.filter((o) => o !== id) };
+    }),
+
+  updateTransform: (id, patch) => set((s) => patchObject(s, id, (obj) => ({ ...obj, ...patch }))),
+
+  renameObject: (id, name) => set((s) => patchObject(s, id, (obj) => ({ ...obj, name }))),
+
+  toggleVisibility: (id) => set((s) => patchObject(s, id, (obj) => ({ ...obj, visible: !obj.visible }))),
+
+  updateMaterial: (id, patch) =>
+    set((s) => patchObject(s, id, onlyMesh((obj) => ({ ...obj, material: { ...obj.material, ...patch } })))),
+
+  setMaterial: (id, material) => set((s) => patchObject(s, id, onlyMesh((obj) => ({ ...obj, material })))),
+
+  setShadowFlags: (id, flags) => set((s) => patchObject(s, id, onlyMesh((obj) => ({ ...obj, ...flags })))),
+
+  updateLight: (id, patch) =>
+    set((s) => patchObject(s, id, onlyLight((obj) => ({ ...obj, light: { ...obj.light, ...patch } })))),
+
+  updateCamera: (id, patch) => set((s) => patchObject(s, id, onlyCamera((obj) => ({ ...obj, ...patch })))),
+
+  setStrips: (id, strips) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, strips })))),
+
+  setModelShadows: (id, flags) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, ...flags })))),
+
+  setKeyframes: (id, keyframes) => set((s) => patchObject(s, id, (obj) => ({ ...obj, keyframes }))),
+
+  // Path keys on the timeline are regenerated with every path change.
+  setPath: (id, path) =>
+    set((s) => patchObject(s, id, (obj) => ({ ...obj, path, keyframes: bakePathKeys(obj, path) }))),
+
+  updateWorld: (patch) => set((s) => ({ world: { ...s.world, ...patch } })),
+}));

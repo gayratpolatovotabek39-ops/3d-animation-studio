@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+/* Editor design tokens (Blender-inspired dark theme). Use as e.g. bg-ed-panel, text-ed-muted. */
+@theme {
+  --color-ed-bg: #1d1d1d;
+  --color-ed-panel: #282828;
+  --color-ed-header: #303030;
+  --color-ed-menu: #222222;
+  --color-ed-field: #1f1f1f;
+  --color-ed-hover: #3d3d3d;
+  --color-ed-border: #161616;
+  --color-ed-viewport: #393939;
+  --color-ed-text: #d6d6d6;
+  --color-ed-muted: #8c8c8c;
+  --color-ed-accent: #4772b3;
+  --color-ed-accent-bright: #71a8ff;
+  --color-ed-orange: #f29d49;
+}
+
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  background: var(--color-ed-bg);
+  color: var(--color-ed-text);
+}
+
+body {
+  font-family: var(--font-sans), system-ui, sans-serif;
+}
+
+/* Slim dark scrollbars for panels */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #4a4a4a transparent;
+}

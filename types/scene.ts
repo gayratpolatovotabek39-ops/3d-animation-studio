@@ -1,0 +1,245 @@
+import type { EnvAssetType } from "@/lib/assets/environment";
+
+export type Vec3 = [number, number, number];
+
+export type BasicPrimitive = "box" | "sphere" | "cylinder" | "cone" | "torus" | "plane";
+/** Basic shapes plus procedural environment assets (see lib/assets/environment.ts). */
+export type PrimitiveType = BasicPrimitive | EnvAssetType;
+
+/** Reference from a material to a texture asset, with per-material tiling. */
+export interface TextureRef {
+  textureId: string;
+  repeat: [number, number];
+}
+
+/** PBR material settings (maps onto THREE.MeshStandardMaterial). */
+export interface MaterialProps {
+  color: string;
+  roughness: number;
+  metalness: number;
+  emissive: string;
+  emissiveIntensity: number;
+  /** 1 = opaque. Values below 1 make the material transparent. */
+  opacity: number;
+  wireframe: boolean;
+  map: TextureRef | null;
+  /** Optional PBR detail maps (texture ids); they reuse `map`'s tiling. */
+  normalMap?: string | null;
+  roughnessMap?: string | null;
+}
+
+/** builtin = procedural canvas, image = user upload (data URL), url = file shipped in /public. */
+export type TextureKind = "builtin" | "image" | "url";
+
+/** A texture the project can use. Image textures store a data URL so projects stay self-contained. */
+export interface TextureAsset {
+  id: string;
+  name: string;
+  kind: TextureKind;
+  /** Data URL for image textures; unused for built-in (procedural) ones. */
+  src?: string;
+  /** Data map (normal / roughness): no sRGB decoding, hidden from the color texture list. */
+  data?: boolean;
+}
+
+export type LightKind = "sun" | "point" | "spot";
+
+/**
+ * Light settings. Sun and spot lights shine along the object's local -Y axis
+ * (rotate the object to aim them), like Blender's lights.
+ */
+export interface LightProps {
+  kind: LightKind;
+  color: string;
+  /** Sun: lux-like units (~1–5). Point/spot: candela (~10–200). */
+  intensity: number;
+  castShadow: boolean;
+  /** Point/spot range in metres; 0 = infinite. */
+  distance: number;
+  /** Spot cone half-angle in radians. */
+  angle: number;
+  /** Spot edge softness, 0–1. */
+  penumbra: number;
+  /** Switched on? Off lights keep their settings but emit nothing. */
+  on: boolean;
+  /** Animated effect (blink, flicker, siren…), played live in the viewport. */
+  effect: LightEffect;
+  /** Effect speed multiplier. */
+  speed: number;
+  /** Second color, used by the siren effect. */
+  color2: string;
+}
+
+export type LightEffect = "none" | "blink" | "flicker" | "pulse" | "siren" | "broken" | "rainbow";
+
+/** A path an object follows over the timeline (Chizma Sahna "traektoriya"). */
+export interface Trajectory {
+  /** Control points on the ground; the object moves along a smooth curve through them. */
+  points: Vec3[];
+  startFrame: number;
+  endFrame: number;
+  /** Turn the object to face its direction of travel. */
+  faceDirection: boolean;
+  /** Speed up at the start and slow down at the end instead of a constant speed. */
+  ease?: boolean;
+  /** Keep timeline keyframes in sync with the path (default on). */
+  autoKeys?: boolean;
+}
+
+interface BaseObject {
+  id: string;
+  name: string;
+  position: Vec3;
+  rotation: Vec3; // radians, XYZ order
+  scale: Vec3;
+  visible: boolean;
+  /** Optional path the object follows on the timeline. */
+  path?: Trajectory | null;
+  /** Transform keyframes, sorted by frame. */
+  keyframes?: Keyframe[];
+}
+
+export type Easing = "linear" | "ease" | "constant";
+
+/** Full transform snapshot at a frame (like Blender's LocRotScale key). */
+export interface Keyframe {
+  frame: number;
+  position: Vec3;
+  rotation: Vec3;
+  scale: Vec3;
+  /** How to move from this key to the next one. */
+  easing: Easing;
+  /** Generated from the trajectory (replaced whenever the path changes). */
+  fromPath?: boolean;
+}
+
+export interface MeshObject extends BaseObject {
+  type: "mesh";
+  geometry: PrimitiveType;
+  material: MaterialProps;
+  castShadow: boolean;
+  receiveShadow: boolean;
+}
+
+export interface LightObject extends BaseObject {
+  type: "light";
+  light: LightProps;
+}
+
+export type ModelFormat = "gltf" | "fbx";
+
+/** A file the user imported: a model, or an animation-only file added to a model. */
+export interface ModelSource {
+  name: string;
+  format: ModelFormat;
+  /** Data URL, so projects stay self-contained for save/load. */
+  src: string;
+}
+
+/** Info about one animation clip available on a model asset. */
+export interface ClipInfo {
+  name: string;
+  /** Seconds. */
+  duration: number;
+  /** Index into ModelAsset.sources the clip comes from. */
+  source: number;
+}
+
+/** An imported 3D model (and the animations added to it). */
+export interface ModelAsset {
+  id: string;
+  name: string;
+  /** sources[0] is the model itself; the rest are extra animation files. */
+  sources: ModelSource[];
+  clips: ClipInfo[];
+  /** Uniform scale that makes the model a sensible size (e.g. cm → m). */
+  baseScale: number;
+  /** Lift so the model's feet sit on the ground (applied after baseScale). */
+  groundOffset: number;
+}
+
+/**
+ * When a character plays which animation (an NLA-style strip on the timeline).
+ * Strips don't overlap visually; when they do, the later one wins with a short blend.
+ */
+export interface ClipStrip {
+  id: string;
+  clip: string;
+  startFrame: number;
+  /** Length in frames. */
+  length: number;
+  loop: boolean;
+  speed: number;
+  /** Remove the root bone's horizontal motion (use with trajectories). */
+  inPlace: boolean;
+}
+
+export interface ModelObject extends BaseObject {
+  type: "model";
+  modelId: string;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  strips: ClipStrip[];
+}
+
+/**
+ * "From this frame, look at …" — camera aim key. Between two aim keys the
+ * camera turns smoothly from one look-at point to the next.
+ */
+export interface AimKey {
+  id: string;
+  frame: number;
+  /** Object to look at (follows it while it moves); null = the fixed point below. */
+  targetId: string | null;
+  point: Vec3;
+  /** Smooth start/stop of the turn towards the next aim key. */
+  ease: boolean;
+}
+
+export interface CameraObject extends BaseObject {
+  type: "camera";
+  /** Vertical field of view in degrees. */
+  fov: number;
+  aims: AimKey[];
+}
+
+/**
+ * Plain, serializable description of an object in the scene.
+ * The viewport renders from this data — Three.js objects are never stored,
+ * which keeps save/load and undo/redo simple.
+ */
+export type SceneObject = MeshObject | LightObject | ModelObject | CameraObject;
+
+export interface FogSettings {
+  enabled: boolean;
+  color: string;
+  /** Distance where fog starts / becomes fully opaque (metres). */
+  near: number;
+  far: number;
+}
+
+export type WeatherType = "clear" | "rain" | "snow" | "storm";
+
+export interface WeatherSettings {
+  type: WeatherType;
+  /** 0–1: how many drops / flakes. */
+  intensity: number;
+  /** Wind strength 0–3 (slants rain, drifts snow). */
+  wind: number;
+  /** Degrees, 0 = towards +Z. */
+  windDirection: number;
+}
+
+/** Scene-wide environment: background, ambient light, reflections and fog. */
+export interface WorldSettings {
+  backgroundColor: string;
+  ambientSkyColor: string;
+  ambientGroundColor: string;
+  ambientIntensity: number;
+  /** Strength of the studio reflections on materials. */
+  environmentIntensity: number;
+  fog: FogSettings;
+  /** Camera object used for rendering (null = render the viewport view). */
+  activeCamera?: string | null;
+  weather?: WeatherSettings;
+}
