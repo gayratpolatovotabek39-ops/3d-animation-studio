@@ -19,6 +19,7 @@ import { CameraView } from "./SceneCamera";
 import { SceneObjects } from "./SceneObjects";
 import { Trajectories } from "./Trajectories";
 import { Weather } from "./Weather";
+import { Wind } from "./Wind";
 
 /**
  * Procedural studio environment for reflections (metals look black without one).
@@ -99,6 +100,7 @@ export default function Viewport() {
       <SceneObjects />
       <Trajectories />
       <Weather />
+      <Wind />
       <ShadowCatcher />
 
       {showGrid && (

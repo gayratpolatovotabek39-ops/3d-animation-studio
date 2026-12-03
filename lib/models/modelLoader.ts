@@ -1,6 +1,7 @@
 import { AnimationClip, Box3, PropertyBinding, Vector3, type KeyframeTrack, type Object3D } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import type { ClipInfo, ModelAsset, ModelFormat, ModelSource } from "@/types/scene";
 
 /**
@@ -35,7 +36,8 @@ async function parseSource(source: ModelSource): Promise<ParsedSource> {
     const group = new FBXLoader().parse(buffer, "");
     return { scene: group, animations: group.animations };
   }
-  const gltf = await new GLTFLoader().parseAsync(buffer, "");
+  // Meshopt: compressed meshes (the bundled people models use it).
+  const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(buffer, "");
   return { scene: gltf.scene, animations: gltf.animations };
 }
 

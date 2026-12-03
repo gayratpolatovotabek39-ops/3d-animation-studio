@@ -228,6 +228,8 @@ export interface WeatherSettings {
   wind: number;
   /** Degrees, 0 = towards +Z. */
   windDirection: number;
+  /** Leaves blown through the air. */
+  leaves?: boolean;
 }
 
 /** Scene-wide environment: background, ambient light, reflections and fog. */

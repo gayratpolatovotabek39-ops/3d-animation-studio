@@ -52,6 +52,15 @@ function Geometry({ type }: { type: PrimitiveType }) {
   }
 }
 
+/** Which procedural shapes sway in the wind, and how (see Wind.tsx). */
+const PLANT_KIND: Partial<Record<string, "tree" | "grass">> = {
+  pine: "tree",
+  oak: "tree",
+  bush: "grass",
+  grass: "grass",
+  flowers: "grass",
+};
+
 function ObjectMaterial({ material: m, vertexColors = false }: { material: MaterialProps; vertexColors?: boolean }) {
   const map = useMaterialTexture(m.map);
   // Detail maps share the color map's tiling.
@@ -96,6 +105,7 @@ const SceneMesh = memo(function SceneMesh({ obj }: { obj: MeshObject }) {
       <mesh
         ref={setMesh}
         name={obj.name}
+        userData={PLANT_KIND[obj.geometry] ? { plant: PLANT_KIND[obj.geometry] } : undefined}
         position={obj.position}
         rotation={obj.rotation}
         scale={obj.scale}

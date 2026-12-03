@@ -44,3 +44,6 @@ next-env.d.ts
 *.lnk
 .env*
 
+
+# Mixamo characters: free to use in your videos, but Adobe does not allow re-sharing the files
+/public/models/people/chars/

@@ -37,6 +37,8 @@ interface SceneState {
 
   addObject: (obj: SceneObject) => void;
   removeObject: (id: string) => void;
+  /** Swap an object for a different one with the same id (keeps its place in the outliner). */
+  replaceObject: (obj: SceneObject) => void;
   updateTransform: (id: string, patch: TransformPatch) => void;
   renameObject: (id: string, name: string) => void;
   toggleVisibility: (id: string) => void;
@@ -133,6 +135,9 @@ export const useSceneStore = create<SceneState>()((set) => ({
 
   addObject: (obj) =>
     set((s) => ({ objects: { ...s.objects, [obj.id]: obj }, order: [...s.order, obj.id] })),
+
+  replaceObject: (obj) =>
+    set((s) => (s.objects[obj.id] ? { objects: { ...s.objects, [obj.id]: obj } } : s)),
 
   removeObject: (id) =>
     set((s) => {

@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import { useRef, useState, type ChangeEvent } from "react";
 import { Panel } from "@/components/ui/Panel";
+import { LibrarySection } from "./LibrarySection";
+import { PeopleSection } from "./PeopleSection";
 import { createModelAsset, MODEL_ACCEPT } from "@/lib/models/modelLoader";
 import { useAssetStore } from "@/store/assetStore";
 import { ENV_ASSET_LABELS, ENV_ASSET_TYPES } from "@/lib/assets/environment";
@@ -35,7 +37,6 @@ import {
   addStrip,
   scatterEnvAsset,
 } from "@/lib/editorActions";
-import { addTreeModel, TREE_MODELS, treeThumb } from "@/lib/models/treeLibrary";
 import { useSelectedObject } from "@/hooks/useSelectedObject";
 import { useSelectionStore } from "@/store/selectionStore";
 import { LIGHT_LABELS, LIGHT_PRESETS } from "@/lib/lights";
@@ -101,11 +102,11 @@ const categories: LibraryCategory[] = [
   {
     title: "Scatter",
     items: [
-      { id: "scatter-forest", label: "Forest ×8", icon: Trees, onAdd: () => scatterEnvAsset("pine", 8, 7) },
-      { id: "scatter-oaks", label: "Oaks ×5", icon: TreeDeciduous, onAdd: () => scatterEnvAsset("oak", 5, 7) },
-      { id: "scatter-rocks", label: "Rocks ×6", icon: Mountain, onAdd: () => scatterEnvAsset("rock", 6, 5) },
-      { id: "scatter-meadow", label: "Meadow ×25", icon: Sprout, onAdd: () => scatterEnvAsset("grass", 25, 4) },
-      { id: "scatter-flowers", label: "Flowers ×10", icon: Flower2, onAdd: () => scatterEnvAsset("flowers", 10, 4) },
+      { id: "scatter-forest", label: "Forest Ã—8", icon: Trees, onAdd: () => scatterEnvAsset("pine", 8, 7) },
+      { id: "scatter-oaks", label: "Oaks Ã—5", icon: TreeDeciduous, onAdd: () => scatterEnvAsset("oak", 5, 7) },
+      { id: "scatter-rocks", label: "Rocks Ã—6", icon: Mountain, onAdd: () => scatterEnvAsset("rock", 6, 5) },
+      { id: "scatter-meadow", label: "Meadow Ã—25", icon: Sprout, onAdd: () => scatterEnvAsset("grass", 25, 4) },
+      { id: "scatter-flowers", label: "Flowers Ã—10", icon: Flower2, onAdd: () => scatterEnvAsset("flowers", 10, 4) },
     ],
   },
   {
@@ -135,7 +136,7 @@ function MyModels() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const mine = Object.values(models).filter((m) => !m.id.startsWith("tree:")); // trees have their own section
+  const mine = Object.values(models).filter((m) => !m.id.startsWith("tree:") && !m.id.startsWith("person:")); // trees have their own section
 
   const onFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -155,8 +156,7 @@ function MyModels() {
   };
 
   return (
-    <div>
-      <h3 className="mb-1.5 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-ed-muted">My Models</h3>
+    <LibrarySection title="My Models">
       <button
         type="button"
         disabled={busy}
@@ -185,7 +185,7 @@ function MyModels() {
           ))}
         </div>
       )}
-    </div>
+    </LibrarySection>
   );
 }
 
@@ -209,10 +209,7 @@ function ModelAnimations() {
   };
 
   return (
-    <div>
-      <h3 className="mb-1.5 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-ed-muted">
-        Model Animations
-      </h3>
+    <LibrarySection title="Model Animations">
       <div className="flex flex-col gap-1.5">
         {animated.map((m) => (
           <div key={m.id} className="rounded border border-ed-border bg-ed-field/50 p-1">
@@ -237,44 +234,7 @@ function ModelAnimations() {
       <p className="mt-1 text-[9px] leading-snug text-ed-muted">
         Click a clip: it is added at the current frame to the selected character&apos;s timeline.
       </p>
-    </div>
-  );
-}
-
-/** Ready-made tree models, shown with thumbnails like the material presets. */
-function TreeModels() {
-  const [loading, setLoading] = useState<string | null>(null);
-  return (
-    <div>
-      <h3 className="mb-1.5 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-ed-muted">Trees</h3>
-      <div className="grid grid-cols-3 gap-1.5">
-        {TREE_MODELS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            disabled={loading !== null}
-            title={`Add ${t.name} tree`}
-            onClick={async () => {
-              setLoading(t.id);
-              try {
-                await addTreeModel(t);
-              } finally {
-                setLoading(null);
-              }
-            }}
-            className="group flex aspect-square flex-col items-center justify-center gap-1 rounded border border-ed-border bg-ed-field p-1 text-ed-text hover:border-ed-accent hover:bg-ed-hover disabled:opacity-60"
-          >
-            {loading === t.id ? (
-              <Loader2 size={18} className="animate-spin" />
-            ) : (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={treeThumb(t.id)} alt="" className="h-10 w-10 object-contain" />
-            )}
-            <span className="w-full truncate text-center text-[10px] leading-none">{t.name}</span>
-          </button>
-        ))}
-      </div>
-    </div>
+    </LibrarySection>
   );
 }
 
@@ -285,12 +245,9 @@ export function LibraryPanel() {
       <div className="flex flex-col gap-3 p-2">
         <MyModels />
         <ModelAnimations />
-        <TreeModels />
+        <PeopleSection />
         {categories.map((cat) => (
-          <div key={cat.title}>
-            <h3 className="mb-1.5 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-ed-muted">
-              {cat.title}
-            </h3>
+          <LibrarySection key={cat.title} title={cat.title}>
             <div className="grid grid-cols-3 gap-1.5">
               {cat.items.map(({ id, label, icon: Icon, onAdd, comingIn }) => (
                 <button
@@ -306,7 +263,7 @@ export function LibraryPanel() {
                 </button>
               ))}
             </div>
-          </div>
+          </LibrarySection>
         ))}
       </div>
     </Panel>

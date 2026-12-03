@@ -170,15 +170,18 @@ function WeatherSection() {
         ))}
       </div>
       {w.type !== "clear" && (
-        <>
-          <NumberField label="Intensity" labelWidthClass="w-24" value={w.intensity} min={0.05} max={1} step={0.01} onChange={(intensity) => set({ intensity })} />
+        <NumberField label="Intensity" labelWidthClass="w-24" value={w.intensity} min={0.05} max={1} step={0.01} onChange={(intensity) => set({ intensity })} />
+      )}
+      {/* Wind works in every weather: it sways trees and grass. */}
+      <>
           <NumberField label="Wind" labelWidthClass="w-24" value={w.wind} min={0} max={3} step={0.02} onChange={(wind) => set({ wind })} />
           <NumberField label="Direction" labelWidthClass="w-24" value={w.windDirection} step={1} precision={0} suffix="°" onChange={(windDirection) => set({ windDirection })} />
+          <Checkbox label="🍂 Flying leaves" checked={!!w.leaves} onChange={(leaves) => set({ leaves })} />
           <p className="text-[10px] leading-relaxed text-ed-muted">
-            Weather moves with the timeline: press Play (or render) to see it fall. Presets also set sky color and fog.
+            Wind sways trees, bushes and grass. Rain, snow, leaves and sway move with the timeline: press Play (or
+            render) to see them. Presets also set sky color and fog.
           </p>
         </>
-      )}
     </Section>
   );
 }

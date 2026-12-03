@@ -109,6 +109,8 @@ export const SceneModel = memo(function SceneModel({ obj }: { obj: ModelObject }
       <group
         ref={setGroup}
         name={obj.name}
+        // Bundled trees sway in the wind (see Wind.tsx).
+        userData={obj.modelId.startsWith("tree:") ? { plant: "tree" } : undefined}
         position={obj.position}
         rotation={obj.rotation}
         scale={obj.scale}

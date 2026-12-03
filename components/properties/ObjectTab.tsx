@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Copy, PenLine, Route, Trash2 } from "lucide-react";
+import { Check, Copy, Loader2, PenLine, Route, Trash2 } from "lucide-react";
+import { isTree, swapTree, TREE_MODELS, treeThumb } from "@/lib/models/treeLibrary";
 import { MathUtils } from "three";
 import { NumberField } from "@/components/ui/NumberField";
 import { Checkbox, Section } from "@/components/ui/Section";
@@ -265,6 +266,48 @@ function PathSection({ obj }: { obj: SceneObject }) {
   );
 }
 
+/** Tree Presets: turn the selected tree into any bundled tree model (like material presets). */
+function TreePresets({ obj }: { obj: SceneObject }) {
+  const [loading, setLoading] = useState<string | null>(null);
+  const current = obj.type === "model" ? obj.modelId.replace("tree:", "") : null;
+
+  return (
+    <Section title="Tree Presets">
+      <div className="grid grid-cols-4 gap-1.5">
+        {TREE_MODELS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            title={`Make this a ${t.name} tree`}
+            disabled={loading !== null}
+            onClick={async () => {
+              setLoading(t.id);
+              try {
+                await swapTree(obj.id, t);
+              } finally {
+                setLoading(null);
+              }
+            }}
+            className={`flex flex-col items-center gap-1 rounded p-1 hover:bg-ed-hover disabled:opacity-60 ${
+              current === t.id ? "bg-ed-accent/40" : ""
+            }`}
+          >
+            <span className="flex h-10 w-10 items-center justify-center rounded border border-ed-border bg-ed-field">
+              {loading === t.id ? (
+                <Loader2 size={16} className="animate-spin" />
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={treeThumb(t.id)} alt="" className="h-9 w-9 object-contain" />
+              )}
+            </span>
+            <span className="w-full truncate text-center text-[9px] leading-none text-ed-muted">{t.name}</span>
+          </button>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
 /** Object tab: name, duplicate/delete and transform. */
 export function ObjectTab({ obj }: { obj: SceneObject }) {
   const updateTransform = useSceneStore((s) => s.updateTransform);
@@ -294,6 +337,8 @@ export function ObjectTab({ obj }: { obj: SceneObject }) {
           <Trash2 size={14} />
         </button>
       </div>
+
+      {isTree(obj) && <TreePresets obj={obj} />}
 
       <Section title="Transform">
         <Vec3Row

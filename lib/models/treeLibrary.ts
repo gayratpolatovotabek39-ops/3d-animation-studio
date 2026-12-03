@@ -1,5 +1,8 @@
 import { addModelInstance } from "@/lib/editorActions";
 import { useAssetStore } from "@/store/assetStore";
+import { useSceneStore } from "@/store/sceneStore";
+import { useSelectionStore } from "@/store/selectionStore";
+import type { ModelObject, SceneObject } from "@/types/scene";
 import { createUrlModelAsset } from "./modelLoader";
 
 /**
@@ -26,12 +29,52 @@ export const TREE_MODELS: TreeModelDef[] = [
 
 export const treeThumb = (id: string) => `/models/trees/${id}.png`;
 
-/** Add a tree to the scene (loads its asset the first time). */
-export async function addTreeModel(def: TreeModelDef) {
+async function ensureTreeAsset(def: TreeModelDef) {
   const assetId = `tree:${def.id}`;
   const store = useAssetStore.getState();
   if (!store.models[assetId]) {
     store.putModel(await createUrlModelAsset(assetId, `${def.name} Tree`, `/models/trees/${def.id}.glb`, def.height));
   }
-  addModelInstance(assetId);
+  return assetId;
+}
+
+/** Add a tree to the scene (loads its asset the first time). */
+export async function addTreeModel(def: TreeModelDef) {
+  addModelInstance(await ensureTreeAsset(def));
+}
+
+/** Trees that the Tree Presets can swap: procedural pine/oak meshes and bundled tree models. */
+export function isTree(obj: SceneObject) {
+  return (
+    (obj.type === "mesh" && (obj.geometry === "pine" || obj.geometry === "oak")) ||
+    (obj.type === "model" && obj.modelId.startsWith("tree:"))
+  );
+}
+
+/**
+ * Replace a tree with another tree model, keeping its place, turn and size
+ * (and its animation path). The new object takes the old one's id, so
+ * keyframes on the timeline keep working.
+ */
+export async function swapTree(objectId: string, def: TreeModelDef) {
+  const modelId = await ensureTreeAsset(def);
+  const scene = useSceneStore.getState();
+  const old = scene.objects[objectId];
+  if (!old) return;
+  const next: ModelObject = {
+    id: old.id,
+    name: old.name,
+    type: "model",
+    modelId,
+    position: old.position,
+    rotation: old.rotation,
+    scale: old.scale,
+    visible: old.visible,
+    path: old.path,
+    castShadow: true,
+    receiveShadow: true,
+    strips: [],
+  };
+  scene.replaceObject(next);
+  useSelectionStore.getState().select(next.id);
 }
