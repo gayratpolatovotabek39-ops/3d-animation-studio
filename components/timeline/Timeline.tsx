@@ -4,7 +4,7 @@ import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { CircleDot, Clapperboard, Diamond, DiamondMinus, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { Panel } from "@/components/ui/Panel";
 import { useSelectedObject } from "@/hooks/useSelectedObject";
-import { deleteKeyframe, insertKeyframe } from "@/lib/editorActions";
+import { deleteKeyframe, insertKeyframeSelected } from "@/lib/editorActions";
 import { useEditorStore } from "@/store/editorStore";
 import { TimelineTracks } from "./TimelineTracks";
 
@@ -109,7 +109,7 @@ export function Timeline() {
               type="button"
               className={transportBtn}
               disabled={!selected}
-              onClick={() => insertKeyframe()}
+              onClick={insertKeyframeSelected}
               title="Insert keyframe (I)"
               aria-label="Insert keyframe"
             >

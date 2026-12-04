@@ -1,7 +1,13 @@
 "use client";
 
 import { useEffect } from "react";
-import { deleteKeyframe, deleteSelected, duplicateSelected, insertKeyframe } from "@/lib/editorActions";
+import {
+  deleteKeyframe,
+  deleteSelected,
+  duplicateSelected,
+  insertKeyframeSelected,
+  selectAll,
+} from "@/lib/editorActions";
 import { useEditorStore } from "@/store/editorStore";
 import { useSelectionStore } from "@/store/selectionStore";
 
@@ -17,6 +23,7 @@ function isTypingTarget(target: EventTarget | null) {
  *   X / Delete → delete selected
  *   Shift+D    → duplicate selected
  *   Esc        → deselect
+ *   Ctrl+A     → select all (Q + left-drag in the viewport = box select)
  */
 export function useEditorShortcuts() {
   useEffect(() => {
@@ -33,11 +40,16 @@ export function useEditorShortcuts() {
         if (e.code === "KeyI" && !e.repeat) {
           e.preventDefault();
           if (e.altKey) deleteKeyframe();
-          else insertKeyframe();
+          else insertKeyframeSelected();
           return;
         }
       }
       if (e.repeat) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyA") {
+        e.preventDefault(); // not the browser's "select all text"
+        selectAll();
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return; // leave Ctrl+S etc. for later
 
       const sel = useSelectionStore.getState();

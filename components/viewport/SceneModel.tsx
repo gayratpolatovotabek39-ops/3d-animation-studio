@@ -1,14 +1,15 @@
 "use client";
 
 import { Component, memo, Suspense, use, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useThree, type ThreeEvent } from "@react-three/fiber";
+import { useThree } from "@react-three/fiber";
 import { AnimationMixer, Box3, Vector3, type Group, type Mesh, type Object3D } from "three";
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import { inPlaceClip, loadModelAsset, type LoadedModel } from "@/lib/models/modelLoader";
 import { evaluateStrips } from "@/lib/models/strips";
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
-import { useSelectionStore } from "@/store/selectionStore";
+import { useIsActive, useIsSelected } from "@/store/selectionStore";
+import { useSelectOnClick } from "./selectOnClick";
 import type { ModelAsset, ModelObject } from "@/types/scene";
 import { TransformGizmo } from "./TransformGizmo";
 
@@ -92,17 +93,12 @@ function ModelContent({ asset, obj, selected }: { asset: ModelAsset; obj: ModelO
 
 /** An imported model placed in the scene. */
 export const SceneModel = memo(function SceneModel({ obj }: { obj: ModelObject }) {
-  const selected = useSelectionStore((s) => s.selectedId === obj.id);
+  const selected = useIsSelected(obj.id);
+  const active = useIsActive(obj.id);
   const asset = useAssetStore((s) => s.models[obj.modelId]);
   const [group, setGroup] = useState<Group | null>(null);
 
-  const onClick = (e: ThreeEvent<MouseEvent>) => {
-    if (!obj.visible) return;
-    e.stopPropagation();
-    const sel = useSelectionStore.getState();
-    if (e.delta > 2 || sel.isTransforming) return;
-    sel.select(obj.id);
-  };
+  const onClick = useSelectOnClick(obj.id, obj.visible);
 
   return (
     <>
@@ -110,7 +106,7 @@ export const SceneModel = memo(function SceneModel({ obj }: { obj: ModelObject }
         ref={setGroup}
         name={obj.name}
         // Bundled trees sway in the wind (see Wind.tsx).
-        userData={obj.modelId.startsWith("tree:") ? { plant: "tree" } : undefined}
+        userData={{ objectId: obj.id, ...(obj.modelId.startsWith("tree:") ? { plant: "tree" } : {}) }}
         position={obj.position}
         rotation={obj.rotation}
         scale={obj.scale}
@@ -125,7 +121,7 @@ export const SceneModel = memo(function SceneModel({ obj }: { obj: ModelObject }
           </ModelErrorBoundary>
         ) : null}
       </group>
-      {selected && obj.visible && group && <TransformGizmo id={obj.id} object={group} />}
+      {active && obj.visible && group && <TransformGizmo id={obj.id} object={group} />}
     </>
   );
 });

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Box, Check } from "lucide-react";
-import { deleteSelected, duplicateSelected } from "@/lib/editorActions";
+import { deleteSelected, duplicateSelected, selectAll } from "@/lib/editorActions";
 import { projectCommands } from "@/hooks/useProjectPersistence";
 import { useEditorStore } from "@/store/editorStore";
 import { useSelectionStore } from "@/store/selectionStore";
@@ -82,6 +82,7 @@ export function Toolbar() {
         { label: "Rotate", shortcut: "R", checked: transformMode === "rotate", onSelect: () => setTransformMode("rotate") },
         { label: "Scale", shortcut: "S", checked: transformMode === "scale", onSelect: () => setTransformMode("scale") },
         { type: "separator" },
+        { label: "Select All", shortcut: "Ctrl+A", onSelect: selectAll },
         { label: "Deselect", shortcut: "Esc", disabled: !hasSelection, onSelect: () => select(null) },
       ],
     },

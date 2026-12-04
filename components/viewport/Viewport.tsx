@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
-import { Canvas, useThree } from "@react-three/fiber";
+import { useEffect, useRef, type RefObject } from "react";
+import { Canvas, useThree, type RootState } from "@react-three/fiber";
 import { registerThree } from "@/lib/render/exporter";
 import {
   Environment,
@@ -15,6 +15,7 @@ import { DoubleSide, MOUSE } from "three";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
 import { useSelectionStore } from "@/store/selectionStore";
+import { BoxSelect } from "./BoxSelect";
 import { CameraView } from "./SceneCamera";
 import { SceneObjects } from "./SceneObjects";
 import { Trajectories } from "./Trajectories";
@@ -66,6 +67,18 @@ function RenderBridge() {
   return null;
 }
 
+/** Hands the R3F state getter to UI that lives outside the canvas (box select). */
+function ThreeGetter({ targetRef }: { targetRef: RefObject<(() => RootState) | null> }) {
+  const get = useThree((s) => s.get);
+  useEffect(() => {
+    targetRef.current = get;
+    return () => {
+      targetRef.current = null;
+    };
+  }, [get, targetRef]);
+  return null;
+}
+
 /** Invisible floor that only shows shadows, so the grid stays clean. */
 function ShadowCatcher() {
   return (
@@ -80,61 +93,67 @@ export default function Viewport() {
   const showGrid = useEditorStore((s) => s.showGrid);
   const showGizmo = useEditorStore((s) => s.showGizmo);
   const lookThrough = useEditorStore((s) => s.lookThrough);
+  const three = useRef<(() => RootState) | null>(null);
 
   return (
-    <Canvas
-      shadows
-      // Editor scenes are mostly static: only render when something changes.
-      frameloop="demand"
-      dpr={[1, 2]}
-      camera={{ position: [6, 4.5, 6], fov: 45, near: 0.1, far: 1000 }}
-      // Clicking empty space deselects (R3F only fires this for clicks, not orbit drags).
-      onPointerMissed={() => {
-        const sel = useSelectionStore.getState();
-        if (!sel.isTransforming) sel.select(null);
-      }}
-    >
-      <RenderBridge />
-      <CameraView />
-      <World />
-      <SceneObjects />
-      <Trajectories />
-      <Weather />
-      <Wind />
-      <ShadowCatcher />
+    <div className="relative h-full w-full">
+      <Canvas
+        shadows
+        // Editor scenes are mostly static: only render when something changes.
+        frameloop="demand"
+        dpr={[1, 2]}
+        camera={{ position: [6, 4.5, 6], fov: 45, near: 0.1, far: 1000 }}
+        // Clicking empty space deselects (R3F only fires this for clicks, not orbit drags).
+        // Shift+click on empty space keeps the selection.
+        onPointerMissed={(e) => {
+          const sel = useSelectionStore.getState();
+          if (!sel.isTransforming && !e.shiftKey) sel.select(null);
+        }}
+      >
+        <RenderBridge />
+        <ThreeGetter targetRef={three} />
+        <CameraView />
+        <World />
+        <SceneObjects />
+        <Trajectories />
+        <Weather />
+        <Wind />
+        <ShadowCatcher />
 
-      {showGrid && (
-        <Grid
-          infiniteGrid
-          cellSize={1}
-          cellThickness={0.6}
-          cellColor="#4d4d4d"
-          sectionSize={5}
-          sectionThickness={1}
-          sectionColor="#5e5e5e"
-          fadeDistance={80}
-          fadeStrength={1.5}
-          followCamera={false}
-          side={DoubleSide} // stay visible when orbiting below the floor
-          userData={{ editorOnly: true }}
+        {showGrid && (
+          <Grid
+            infiniteGrid
+            cellSize={1}
+            cellThickness={0.6}
+            cellColor="#4d4d4d"
+            sectionSize={5}
+            sectionThickness={1}
+            sectionColor="#5e5e5e"
+            fadeDistance={80}
+            fadeStrength={1.5}
+            followCamera={false}
+            side={DoubleSide} // stay visible when orbiting below the floor
+            userData={{ editorOnly: true }}
+          />
+        )}
+
+        <OrbitControls
+          makeDefault
+          enabled={!lookThrough}
+          enableDamping
+          dampingFactor={0.15}
+          screenSpacePanning
+          // Left-drag orbits, middle/right-drag pans, wheel zooms.
+          mouseButtons={{ LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.PAN, RIGHT: MOUSE.PAN }}
         />
-      )}
 
-      <OrbitControls
-        makeDefault
-        enabled={!lookThrough}
-        enableDamping
-        dampingFactor={0.15}
-        screenSpacePanning
-        // Left-drag orbits, middle/right-drag pans, wheel zooms.
-        mouseButtons={{ LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.PAN, RIGHT: MOUSE.PAN }}
-      />
-
-      {showGizmo && (
-        <GizmoHelper alignment="top-right" margin={[64, 64]}>
-          <GizmoViewport axisColors={["#ff3653", "#8adb00", "#2c8fff"]} labelColor="white" />
-        </GizmoHelper>
-      )}
-    </Canvas>
+        {showGizmo && (
+          <GizmoHelper alignment="top-right" margin={[64, 64]}>
+            <GizmoViewport axisColors={["#ff3653", "#8adb00", "#2c8fff"]} labelColor="white" />
+          </GizmoHelper>
+        )}
+      </Canvas>
+      <BoxSelect three={three} />
+    </div>
   );
 }

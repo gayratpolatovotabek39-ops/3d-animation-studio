@@ -238,13 +238,19 @@ export function insertKeyframe(id = useSelectionStore.getState().selectedId) {
   useSceneStore.getState().setKeyframes(obj.id, withKeyframe(obj, frame));
 }
 
-/** Remove the selected object's key at the current frame (Blender: Alt+I). */
+/** Key every selected object's transform at the current frame (Blender: I). */
+export function insertKeyframeSelected() {
+  for (const id of selectedObjectIds()) insertKeyframe(id);
+}
+
+/** Remove the selected objects' keys at the current frame (Blender: Alt+I). */
 export function deleteKeyframe() {
-  const id = useSelectionStore.getState().selectedId;
-  const obj = id ? useSceneStore.getState().objects[id] : undefined;
-  if (!obj?.keyframes?.length) return;
   const frame = useEditorStore.getState().currentFrame;
-  useSceneStore.getState().setKeyframes(obj.id, obj.keyframes.filter((k) => k.frame !== frame));
+  for (const id of selectedObjectIds()) {
+    const obj = useSceneStore.getState().objects[id];
+    if (!obj?.keyframes?.length) continue;
+    useSceneStore.getState().setKeyframes(obj.id, obj.keyframes.filter((k) => k.frame !== frame));
+  }
 }
 
 /** Called after an interactive transform: with auto-key on, record it. */
@@ -258,24 +264,43 @@ export function setAllLightsOn(on: boolean) {
   for (const obj of Object.values(objects)) if (obj.type === "light") updateLight(obj.id, { on });
 }
 
+/** Ids of the selected objects that still exist, in selection order (active last). */
+export function selectedObjectIds(): string[] {
+  const { objects } = useSceneStore.getState();
+  return useSelectionStore.getState().selectedIds.filter((id) => objects[id]);
+}
+
+/** Select every visible object (Blender: A; here Ctrl+A). The active object stays active. */
+export function selectAll() {
+  const { order, objects } = useSceneStore.getState();
+  useSelectionStore.getState().selectMany(order.filter((id) => objects[id]?.visible));
+}
+
 export function deleteSelected() {
-  const { selectedId, select } = useSelectionStore.getState();
-  if (!selectedId) return;
-  useSceneStore.getState().removeObject(selectedId);
-  select(null);
+  const ids = selectedObjectIds();
+  if (!ids.length) return;
+  const { removeObject } = useSceneStore.getState();
+  for (const id of ids) removeObject(id);
+  useSelectionStore.getState().select(null);
 }
 
 export function duplicateSelected() {
-  const { selectedId, select } = useSelectionStore.getState();
-  const source = selectedId ? useSceneStore.getState().objects[selectedId] : undefined;
-  if (!source) return;
-  const copy: SceneObject = {
-    ...structuredClone(source),
-    id: newId(),
-    name: uniqueName(source.name),
-    // Offset so the copy is visible next to the original.
-    position: [source.position[0] + 1, source.position[1], source.position[2]],
-  };
-  useSceneStore.getState().addObject(copy);
-  select(copy.id);
+  const ids = selectedObjectIds();
+  if (!ids.length) return;
+  const copies: string[] = [];
+  for (const id of ids) {
+    const source = useSceneStore.getState().objects[id];
+    if (!source) continue;
+    const copy: SceneObject = {
+      ...structuredClone(source),
+      id: newId(),
+      name: uniqueName(source.name),
+      // Offset so the copy is visible next to the original.
+      position: [source.position[0] + 1, source.position[1], source.position[2]],
+    };
+    useSceneStore.getState().addObject(copy);
+    copies.push(copy.id);
+  }
+  // The copies become the selection; the last one (copy of the active object) is active.
+  useSelectionStore.getState().selectMany(copies);
 }

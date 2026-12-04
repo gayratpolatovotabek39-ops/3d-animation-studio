@@ -1,13 +1,14 @@
 "use client";
 
 import { memo, useEffect, useMemo, useState } from "react";
-import { useThree, type ThreeEvent } from "@react-three/fiber";
+import { useThree } from "@react-three/fiber";
 import { Line } from "@react-three/drei";
 import { PerspectiveCamera, type Group } from "three";
 import { getSceneCamera, registerCamera } from "@/lib/render/renderClock";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
-import { useSelectionStore } from "@/store/selectionStore";
+import { useIsActive, useIsSelected } from "@/store/selectionStore";
+import { useSelectOnClick } from "./selectOnClick";
 import type { CameraObject } from "@/types/scene";
 import { TransformGizmo } from "./TransformGizmo";
 
@@ -16,7 +17,8 @@ const ASPECT = 16 / 9;
 
 /** A camera object: the real THREE camera plus an editor-only body and view cone. */
 export const SceneCamera = memo(function SceneCamera({ obj }: { obj: CameraObject }) {
-  const selected = useSelectionStore((s) => s.selectedId === obj.id);
+  const selected = useIsSelected(obj.id);
+  const isActiveSel = useIsActive(obj.id);
   const active = useSceneStore((s) => s.world.activeCamera === obj.id);
   const lookingThrough = useEditorStore((s) => s.lookThrough);
   const [group, setGroup] = useState<Group | null>(null);
@@ -47,19 +49,13 @@ export const SceneCamera = memo(function SceneCamera({ obj }: { obj: CameraObjec
     ] as [number, number, number][];
   }, [obj.fov]);
 
-  const onClick = (e: ThreeEvent<MouseEvent>) => {
-    if (!obj.visible) return;
-    e.stopPropagation();
-    const sel = useSelectionStore.getState();
-    if (e.delta > 2 || sel.isTransforming) return;
-    sel.select(obj.id);
-  };
+  const onClick = useSelectOnClick(obj.id, obj.visible);
 
   const color = selected ? SELECTION_COLOR : active ? "#7fd1ff" : "#b8b8b8";
 
   return (
     <>
-      <group ref={setGroup} name={obj.name} position={obj.position} rotation={obj.rotation} visible={obj.visible}>
+      <group ref={setGroup} name={obj.name} userData={{ objectId: obj.id }} position={obj.position} rotation={obj.rotation} visible={obj.visible}>
         <primitive object={camera} />
         {/* Hidden while looking through this camera (its cone would fill the view). */}
         <group userData={{ editorOnly: true }} visible={!(lookingThrough && active)}>
@@ -70,7 +66,7 @@ export const SceneCamera = memo(function SceneCamera({ obj }: { obj: CameraObjec
           <Line points={cone} color={color} lineWidth={1.2} onClick={onClick} />
         </group>
       </group>
-      {selected && obj.visible && group && <TransformGizmo id={obj.id} object={group} />}
+      {isActiveSel && obj.visible && group && <TransformGizmo id={obj.id} object={group} />}
     </>
   );
 });

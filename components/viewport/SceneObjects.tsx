@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useEffect, useRef, useState } from "react";
-import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { Line, Outlines } from "@react-three/drei";
 import { DoubleSide, FrontSide, type Group, type Light, type Mesh, type Object3D } from "three";
 import { getEnvGeometry, isEnvAsset } from "@/lib/assets/environment";
@@ -10,24 +10,14 @@ import { registerEffectTicker, renderState } from "@/lib/render/renderClock";
 import type { LightObject, LightProps, MaterialProps, MeshObject, PrimitiveType } from "@/types/scene";
 import { useMaterialTexture } from "@/hooks/useMaterialTexture";
 import { useSceneStore } from "@/store/sceneStore";
-import { useSelectionStore } from "@/store/selectionStore";
+import { useIsActive, useIsSelected } from "@/store/selectionStore";
+import { useSelectOnClick } from "./selectOnClick";
 import { SceneCamera } from "./SceneCamera";
 import { SceneModel } from "./SceneModel";
 import { TransformGizmo } from "./TransformGizmo";
 
 const SELECTION_COLOR = "#f29d49";
 const SHADOW_MAP_SIZE: [number, number] = [2048, 2048];
-
-/** Click-to-select handler shared by meshes and light helpers. */
-function useSelectOnClick(id: string, visible: boolean) {
-  return (e: ThreeEvent<MouseEvent>) => {
-    if (!visible) return; // hidden objects aren't clickable
-    e.stopPropagation(); // only the nearest object gets the click
-    const sel = useSelectionStore.getState();
-    if (e.delta > 2 || sel.isTransforming) return; // was an orbit/gizmo drag
-    sel.select(id);
-  };
-}
 
 // Note: in drei 10.7 the Outlines shader's screen-space (pixel) path is the one
 // used when `screenspace` is false, so thickness is in device pixels.
@@ -96,7 +86,8 @@ function ObjectMaterial({ material: m, vertexColors = false }: { material: Mater
 // Memoized: an object only re-renders when its own data or selection state changes.
 const SceneMesh = memo(function SceneMesh({ obj }: { obj: MeshObject }) {
   // Boolean selector → only the previously/newly selected objects re-render.
-  const selected = useSelectionStore((s) => s.selectedId === obj.id);
+  const selected = useIsSelected(obj.id);
+  const active = useIsActive(obj.id);
   const [mesh, setMesh] = useState<Mesh | null>(null);
   const onClick = useSelectOnClick(obj.id, obj.visible);
 
@@ -105,7 +96,7 @@ const SceneMesh = memo(function SceneMesh({ obj }: { obj: MeshObject }) {
       <mesh
         ref={setMesh}
         name={obj.name}
-        userData={PLANT_KIND[obj.geometry] ? { plant: PLANT_KIND[obj.geometry] } : undefined}
+        userData={{ objectId: obj.id, ...(PLANT_KIND[obj.geometry] ? { plant: PLANT_KIND[obj.geometry] } : {}) }}
         position={obj.position}
         rotation={obj.rotation}
         scale={obj.scale}
@@ -118,7 +109,7 @@ const SceneMesh = memo(function SceneMesh({ obj }: { obj: MeshObject }) {
         <ObjectMaterial material={obj.material} vertexColors={isEnvAsset(obj.geometry)} />
         {selected && <SelectionOutline />}
       </mesh>
-      {selected && obj.visible && mesh && <TransformGizmo id={obj.id} object={mesh} />}
+      {active && obj.visible && mesh && <TransformGizmo id={obj.id} object={mesh} />}
     </>
   );
 });
@@ -181,7 +172,8 @@ function LightEffectDriver({ light, props, phase }: { light: Light; props: Light
 }
 
 const SceneLight = memo(function SceneLight({ obj }: { obj: LightObject }) {
-  const selected = useSelectionStore((s) => s.selectedId === obj.id);
+  const selected = useIsSelected(obj.id);
+  const active = useIsActive(obj.id);
   const [group, setGroup] = useState<Group | null>(null);
   const [target, setTarget] = useState<Object3D | null>(null);
   const [lightObj, setLightObj] = useState<Light | null>(null);
@@ -193,7 +185,7 @@ const SceneLight = memo(function SceneLight({ obj }: { obj: LightObject }) {
 
   return (
     <>
-      <group ref={setGroup} name={obj.name} position={obj.position} rotation={obj.rotation} visible={obj.visible}>
+      <group ref={setGroup} name={obj.name} userData={{ objectId: obj.id }} position={obj.position} rotation={obj.rotation} visible={obj.visible}>
         {/* Aim point one metre "below" the light in local space */}
         <object3D ref={setTarget} position={[0, -1, 0]} />
 
@@ -265,7 +257,7 @@ const SceneLight = memo(function SceneLight({ obj }: { obj: LightObject }) {
         )}
       </group>
       {animated && lightObj && <LightEffectDriver light={lightObj} props={l} phase={phaseFromId(obj.id)} />}
-      {selected && obj.visible && group && <TransformGizmo id={obj.id} object={group} />}
+      {active && obj.visible && group && <TransformGizmo id={obj.id} object={group} />}
     </>
   );
 });

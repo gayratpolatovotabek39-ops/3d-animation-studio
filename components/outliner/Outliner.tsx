@@ -6,13 +6,15 @@ import { getObjectIcon } from "@/lib/primitiveIcons";
 import { useSceneStore } from "@/store/sceneStore";
 import { useSelectionStore } from "@/store/selectionStore";
 
-/** Scene hierarchy list (flat for now; parenting comes later). Click a row to select. */
+/** Scene hierarchy list (flat for now; parenting comes later). Click a row to select, Shift/Ctrl+click to add. */
 export function Outliner() {
   const order = useSceneStore((s) => s.order);
   const objects = useSceneStore((s) => s.objects);
   const toggleVisibility = useSceneStore((s) => s.toggleVisibility);
   const selectedId = useSelectionStore((s) => s.selectedId);
+  const selectedIds = useSelectionStore((s) => s.selectedIds);
   const select = useSelectionStore((s) => s.select);
+  const toggle = useSelectionStore((s) => s.toggle);
 
   return (
     // h-full: the panel must fit its slot so the list scrolls instead of spilling under Properties.
@@ -21,7 +23,8 @@ export function Outliner() {
         {order.map((id) => {
           const obj = objects[id];
           if (!obj) return null;
-          const selected = id === selectedId;
+          const active = id === selectedId;
+          const selected = active || selectedIds.includes(id);
           const { icon: Icon, className: iconClass } = getObjectIcon(obj);
           const VisIcon = obj.visible ? Eye : EyeOff;
           return (
@@ -30,10 +33,10 @@ export function Outliner() {
               role="option"
               aria-selected={selected}
               // Newly added / selected objects scroll into view.
-              ref={selected ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
-              onClick={() => select(id)}
+              ref={active ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
+              onClick={(e) => (e.shiftKey || e.ctrlKey || e.metaKey ? toggle(id) : select(id))}
               className={`flex h-6 cursor-default items-center gap-1.5 px-2 text-xs ${
-                selected ? "bg-ed-accent/50 text-white" : "text-ed-text hover:bg-ed-hover"
+                active ? "bg-ed-accent/50 text-white" : selected ? "bg-ed-accent/25 text-white" : "text-ed-text hover:bg-ed-hover"
               }`}
             >
               <Icon size={13} className={iconClass} />

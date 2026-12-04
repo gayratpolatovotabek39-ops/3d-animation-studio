@@ -11,6 +11,7 @@ import { useEditorShortcuts } from "@/hooks/useEditorShortcuts";
 import { useProjectPersistence } from "@/hooks/useProjectPersistence";
 import { RenderDialog } from "@/components/render/RenderDialog";
 import { useSelectedObject } from "@/hooks/useSelectedObject";
+import { useSelectionStore } from "@/store/selectionStore";
 import { useEditorStore, type PanelId } from "@/store/editorStore";
 
 // WebGL can only run in the browser, so the viewport is skipped during
@@ -25,12 +26,14 @@ const Viewport = dynamic(() => import("@/components/viewport/Viewport"), {
 function ViewportOverlay() {
   const currentFrame = useEditorStore((s) => s.currentFrame);
   const selectedName = useSelectedObject()?.name;
+  const count = useSelectionStore((s) => s.selectedIds.length);
 
   return (
     <div className="pointer-events-none absolute left-3 top-2 text-[11px] leading-4 text-ed-text/80">
       <div>User Perspective</div>
       <div className="text-ed-muted">
         ({currentFrame}) Scene Collection{selectedName && <> | {selectedName}</>}
+        {count > 1 && <> ({count} selected)</>}
       </div>
     </div>
   );
