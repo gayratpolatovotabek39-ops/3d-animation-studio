@@ -9,8 +9,9 @@ import type { WeatherSettings } from "@/types/scene";
 
 /**
  * Wind (ported from Chizma Sahna's 06b_wind): plants bend in a vertex shader,
- * so swaying costs almost nothing. Trees use a slow spring (0.45 Hz),
- * grass a fast one (1.4 Hz), plus gusts and a travelling wave. Time is the
+ * so swaying costs almost nothing. Trees lean slowly (0.45 Hz) while their
+ * leaves rustle; grass uses a fast spring (1.4 Hz),
+ * plus gusts and a travelling wave. Time is the
  * timeline time, so video renders sway exactly like the viewport.
  */
 const uniforms = {
@@ -22,11 +23,65 @@ const uniforms = {
 /** Materials already looked at (patched, or known not to be plants). */
 const patched = new WeakSet<Material>();
 
+/**
+ * How a tree material moves. Real trees don't swing as one stiff piece: the
+ * trunk barely leans, while leaves and twigs rustle on their own.
+ *   trunk  → only a slight lean that grows with height
+ *   leaves → the lean plus a small local rustle
+ *   vc     → procedural trees (one mesh, vertex colors): green parts rustle
+ */
+type TreePart = "trunk" | "leaves" | "vc";
+const LEAFY_NAME = /leaf|leav|foliage|branch|needle|treetop|crown|canopy|frond/i;
+
+function treePart(mat: Material): TreePart {
+  if ((mat as Material & { vertexColors?: boolean }).vertexColors) return "vc";
+  if (mat.transparent || mat.alphaTest > 0 || LEAFY_NAME.test(mat.name)) return "leaves";
+  return "trunk";
+}
+
+const WIND_HEAD = `vec4 windWorld = modelMatrix * vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+windWorld = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+#endif
+float windH = max(windWorld.y, 0.0);
+float windPhase = dot(windWorld.xz, uWindDir) * 0.35;
+float gust = 0.6 + 0.4 * sin(uWindTime * 0.31 + windPhase * 0.5);`;
+
+const WIND_TAIL = `vec4 mvPosition = viewMatrix * windWorld;
+gl_Position = projectionMatrix * mvPosition;`;
+
+function treeShader(part: TreePart) {
+  const leafWeight =
+    part === "leaves" ? "1.0"
+    : part === "trunk" ? "0.0"
+    // Green-dominant vertex colors are foliage, brown ones bark.
+    : "clamp((color.g - max(color.r, color.b)) * 6.0, 0.0, 1.0)";
+  return `${WIND_HEAD}
+// Slow lean of the whole tree: tiny at the bottom, ~10 cm at the top of a 7 m tree.
+float sway = sin(uWindTime * 6.2832 * 0.45 - windPhase) * 0.5 + 0.5;
+windWorld.xz += uWindDir * (uWindStrength * gust * sway * windH * windH * 0.004);
+// Leaves rustle locally; neighbouring leaves move together, so clusters flutter.
+float leafW = ${part === "vc" ? "0.0;\n#ifdef USE_COLOR\nleafW = " + leafWeight + ";\n#endif\n" : leafWeight + ";"}
+vec3 wp = windWorld.xyz;
+vec3 rustle = vec3(
+  sin(uWindTime * 5.3 + wp.x * 3.7 + wp.y * 2.9),
+  sin(uWindTime * 6.1 + wp.y * 3.3 + wp.z * 2.1) * 0.6,
+  sin(uWindTime * 4.7 + wp.z * 3.9 + wp.x * 2.3));
+windWorld.xyz += rustle * uWindStrength * (0.5 + 0.5 * gust) * 0.045 * leafW * clamp(windH * 0.5, 0.0, 1.0);
+${WIND_TAIL}`;
+}
+
+const GRASS_SHADER = `${WIND_HEAD}
+float sway = sin(uWindTime * 6.2832 * 1.4 - windPhase) * 0.5 + 0.5;
+float flutter = sin(uWindTime * 9.0 + windWorld.x * 3.1 + windWorld.z * 2.3) * 0.15;
+windWorld.xz += uWindDir * (uWindStrength * gust * (sway + flutter) * windH * windH * 0.25);
+${WIND_TAIL}`;
+
 function patchMaterial(mat: Material, kind: "tree" | "grass") {
   if (patched.has(mat)) return;
   patched.add(mat);
-  const freq = kind === "tree" ? "0.45" : "1.4";
-  const amount = kind === "tree" ? "0.035" : "0.25";
+  const part = kind === "tree" ? treePart(mat) : null;
+  const body = part ? treeShader(part) : GRASS_SHADER;
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -35,24 +90,9 @@ function patchMaterial(mat: Material, kind: "tree" | "grass") {
         `#include <common>
 uniform float uWindTime; uniform float uWindStrength; uniform vec2 uWindDir;`,
       )
-      .replace(
-        "#include <project_vertex>",
-        `vec4 windWorld = modelMatrix * vec4(transformed, 1.0);
-#ifdef USE_INSTANCING
-windWorld = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
-#endif
-float windH = max(windWorld.y, 0.0);
-float windPhase = dot(windWorld.xz, uWindDir) * 0.35;
-float gust = 0.6 + 0.4 * sin(uWindTime * 0.31 + windPhase * 0.5);
-float sway = sin(uWindTime * 6.2832 * ${freq} - windPhase) * 0.5 + 0.5;
-float flutter = sin(uWindTime * 9.0 + windWorld.x * 3.1 + windWorld.z * 2.3) * 0.15;
-float bend = uWindStrength * gust * (sway + flutter) * windH * windH * ${amount};
-windWorld.xz += uWindDir * bend;
-vec4 mvPosition = viewMatrix * windWorld;
-gl_Position = projectionMatrix * mvPosition;`,
-      );
+      .replace("#include <project_vertex>", body);
   };
-  mat.customProgramCacheKey = () => `wind-${kind}`;
+  mat.customProgramCacheKey = () => `wind-${kind}-${part ?? ""}`;
   mat.needsUpdate = true;
 }
 

@@ -281,9 +281,76 @@ export function selectAll() {
 export function deleteSelected() {
   const ids = selectedObjectIds();
   if (!ids.length) return;
-  const { removeObject } = useSceneStore.getState();
-  for (const id of ids) removeObject(id);
+  const scene = useSceneStore.getState();
+  for (const id of ids) scene.removeObject(id);
+  // Don't leave the render camera or path editing pointing at a deleted object.
+  const active = scene.world.activeCamera;
+  if (active && ids.includes(active)) {
+    const { objects, order } = useSceneStore.getState();
+    scene.updateWorld({ activeCamera: order.find((id) => objects[id]?.type === "camera") ?? null });
+  }
+  const ed = useEditorStore.getState();
+  if (ed.drawingPathFor && ids.includes(ed.drawingPathFor)) ed.setDrawingPathFor(null);
   useSelectionStore.getState().select(null);
+}
+
+/** Objects copied with Ctrl+C (kept in memory, like Blender's copy buffer). */
+let clipboard: SceneObject[] = [];
+let pasteCount = 0;
+
+/** Ctrl+C: copy the selected objects. Returns how many were copied. */
+export function copySelected(): number {
+  const { objects } = useSceneStore.getState();
+  const ids = selectedObjectIds();
+  if (!ids.length) return 0;
+  clipboard = ids.map((id) => structuredClone(objects[id]));
+  pasteCount = 0;
+  return clipboard.length;
+}
+
+export const hasClipboard = () => clipboard.length > 0;
+
+/**
+ * Ctrl+V: add copies of the copied objects and select them. Each paste is
+ * shifted a little further so the copies don't hide inside each other.
+ * Works after the originals were deleted, too.
+ */
+export function pasteClipboard() {
+  const models = useAssetStore.getState().models;
+  // A model whose asset is gone (another project was opened) can't be pasted.
+  const items = clipboard.filter((o) => o.type !== "model" || models[o.modelId]);
+  if (!items.length) return;
+  pasteCount++;
+  const shift = pasteCount;
+  const idMap = new Map(items.map((o) => [o.id, newId()]));
+  const scene = useSceneStore.getState();
+  for (const source of items) {
+    const copy = structuredClone(source);
+    copy.id = idMap.get(source.id)!;
+    copy.name = uniqueName(source.name);
+    copy.position = [source.position[0] + shift, source.position[1], source.position[2]];
+    // Keyframes and paths move along with the copy.
+    copy.keyframes = copy.keyframes?.map((k) => ({
+      ...k,
+      position: [k.position[0] + shift, k.position[1], k.position[2]],
+    }));
+    if (copy.path) copy.path = { ...copy.path, points: copy.path.points.map((p) => [p[0] + shift, p[1], p[2]] as Vec3) };
+    // A copied camera aiming at an object that was copied too aims at that copy.
+    if (copy.type === "camera") {
+      copy.aims = copy.aims.map((a) => ({
+        ...a,
+        id: `aim-${crypto.randomUUID().slice(0, 8)}`,
+        targetId: a.targetId ? (idMap.get(a.targetId) ?? a.targetId) : null,
+      }));
+    }
+    scene.addObject(copy);
+  }
+  useSelectionStore.getState().selectMany([...idMap.values()]);
+}
+
+/** Ctrl+X: copy, then delete. */
+export function cutSelected() {
+  if (copySelected()) deleteSelected();
 }
 
 export function duplicateSelected() {

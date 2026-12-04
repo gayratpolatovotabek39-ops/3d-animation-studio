@@ -179,14 +179,22 @@ export async function createModelAsset(file: File): Promise<ModelAsset> {
 
 /**
  * Asset for a model shipped in /public. Its src is a URL (not embedded), so
- * saved projects stay small. Scaled so its height is `height` metres.
+ * saved projects stay small. Scaled so its height is `size` metres, or its
+ * longest horizontal side is `size.length` metres (vehicles).
  */
-export async function createUrlModelAsset(id: string, name: string, url: string, height: number): Promise<ModelAsset> {
+export async function createUrlModelAsset(
+  id: string,
+  name: string,
+  url: string,
+  size: number | { length: number },
+): Promise<ModelAsset> {
   const source: ModelSource = { name: `${name}.glb`, format: "gltf", src: url };
   const parsed = await parseSource(source);
   const box = new Box3().setFromObject(parsed.scene);
-  const size = box.getSize(new Vector3());
-  const baseScale = size.y > 0 ? height / size.y : 1;
+  const dims = box.getSize(new Vector3());
+  const measured = typeof size === "number" ? dims.y : Math.max(dims.x, dims.z);
+  const wanted = typeof size === "number" ? size : size.length;
+  const baseScale = measured > 0 ? wanted / measured : 1;
   return {
     id,
     name,

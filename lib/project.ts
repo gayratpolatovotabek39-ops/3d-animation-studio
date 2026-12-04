@@ -1,3 +1,4 @@
+import { clearHistory } from "@/lib/history";
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { createDefaultScene, useSceneStore } from "@/store/sceneStore";
@@ -71,6 +72,7 @@ export function applyProject(data: unknown) {
   }
   ed.setProjectName(p.name || "Untitled");
   ed.setFrame(useEditorStore.getState().frameStart);
+  clearHistory(); // undo must not step back into the previous project
 }
 
 export function newProject() {
@@ -85,6 +87,7 @@ export function newProject() {
   ed.setFrame(1);
   ed.setProjectName("Untitled");
   fileHandle = null;
+  clearHistory();
 }
 
 // ---------- files ----------

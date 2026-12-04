@@ -2,7 +2,16 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Box, Check } from "lucide-react";
-import { deleteSelected, duplicateSelected, selectAll } from "@/lib/editorActions";
+import {
+  copySelected,
+  cutSelected,
+  deleteSelected,
+  duplicateSelected,
+  hasClipboard,
+  pasteClipboard,
+  selectAll,
+} from "@/lib/editorActions";
+import { canRedo, canUndo, redo, undo } from "@/lib/history";
 import { projectCommands } from "@/hooks/useProjectPersistence";
 import { useEditorStore } from "@/store/editorStore";
 import { useSelectionStore } from "@/store/selectionStore";
@@ -72,8 +81,13 @@ export function Toolbar() {
     {
       label: "Edit",
       items: [
-        { label: "Undo", shortcut: "Ctrl+Z", disabled: true },
-        { label: "Redo", shortcut: "Shift+Ctrl+Z", disabled: true },
+        // Menus re-render when opened, so these availability checks are fresh.
+        { label: "Undo", shortcut: "Ctrl+Z", disabled: !canUndo(), onSelect: undo },
+        { label: "Redo", shortcut: "Shift+Ctrl+Z", disabled: !canRedo(), onSelect: redo },
+        { type: "separator" },
+        { label: "Cut", shortcut: "Ctrl+X", disabled: !hasSelection, onSelect: cutSelected },
+        { label: "Copy", shortcut: "Ctrl+C", disabled: !hasSelection, onSelect: copySelected },
+        { label: "Paste", shortcut: "Ctrl+V", disabled: !hasClipboard(), onSelect: pasteClipboard },
         { type: "separator" },
         { label: "Duplicate", shortcut: "Shift+D", disabled: !hasSelection, onSelect: duplicateSelected },
         { label: "Delete", shortcut: "X", disabled: !hasSelection, onSelect: deleteSelected },

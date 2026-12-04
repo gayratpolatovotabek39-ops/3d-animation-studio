@@ -27,6 +27,7 @@ import { LibrarySection } from "./LibrarySection";
 import { MotionsSection } from "./MotionsSection";
 import { PeopleSection } from "./PeopleSection";
 import { ScenarioSection } from "./ScenarioSection";
+import { VehiclesSection } from "./VehiclesSection";
 import { createModelAsset, MODEL_ACCEPT } from "@/lib/models/modelLoader";
 import { useAssetStore } from "@/store/assetStore";
 import { ENV_ASSET_LABELS, ENV_ASSET_TYPES } from "@/lib/assets/environment";
@@ -104,11 +105,11 @@ const categories: LibraryCategory[] = [
   {
     title: "Scatter",
     items: [
-      { id: "scatter-forest", label: "Forest Ã—8", icon: Trees, onAdd: () => scatterEnvAsset("pine", 8, 7) },
-      { id: "scatter-oaks", label: "Oaks Ã—5", icon: TreeDeciduous, onAdd: () => scatterEnvAsset("oak", 5, 7) },
-      { id: "scatter-rocks", label: "Rocks Ã—6", icon: Mountain, onAdd: () => scatterEnvAsset("rock", 6, 5) },
-      { id: "scatter-meadow", label: "Meadow Ã—25", icon: Sprout, onAdd: () => scatterEnvAsset("grass", 25, 4) },
-      { id: "scatter-flowers", label: "Flowers Ã—10", icon: Flower2, onAdd: () => scatterEnvAsset("flowers", 10, 4) },
+      { id: "scatter-forest", label: "Forest ×8", icon: Trees, onAdd: () => scatterEnvAsset("pine", 8, 7) },
+      { id: "scatter-oaks", label: "Oaks ×5", icon: TreeDeciduous, onAdd: () => scatterEnvAsset("oak", 5, 7) },
+      { id: "scatter-rocks", label: "Rocks ×6", icon: Mountain, onAdd: () => scatterEnvAsset("rock", 6, 5) },
+      { id: "scatter-meadow", label: "Meadow ×25", icon: Sprout, onAdd: () => scatterEnvAsset("grass", 25, 4) },
+      { id: "scatter-flowers", label: "Flowers ×10", icon: Flower2, onAdd: () => scatterEnvAsset("flowers", 10, 4) },
     ],
   },
   {
@@ -138,7 +139,7 @@ function MyModels() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const mine = Object.values(models).filter((m) => !m.id.startsWith("tree:") && !m.id.startsWith("person:")); // trees have their own section
+  const mine = Object.values(models).filter((m) => !m.id.startsWith("tree:") && !m.id.startsWith("person:") && !m.id.startsWith("vehicle:")); // trees have their own section
 
   const onFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -250,6 +251,7 @@ export function LibraryPanel() {
         <MotionsSection />
         <ModelAnimations />
         <PeopleSection />
+        <VehiclesSection />
         {categories.map((cat) => (
           <LibrarySection key={cat.title} title={cat.title}>
             <div className="grid grid-cols-3 gap-1.5">
