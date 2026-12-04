@@ -11,7 +11,7 @@ export function ScenarioSection() {
   const [log, setLog] = useState<ScenarioLog[]>([]);
 
   return (
-    <LibrarySection title="Ssenariy (Chizma)">
+    <LibrarySection title="Ssenariy">
       <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}

@@ -1,8 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
 import dynamic from "next/dynamic";
-import { ChizmaSahna } from "@/components/chizma/ChizmaSahna";
 import { Toolbar } from "@/components/toolbar/Toolbar";
 import { LibraryPanel } from "@/components/library/LibraryPanel";
 import { Outliner } from "@/components/outliner/Outliner";
@@ -38,36 +36,11 @@ function ViewportOverlay() {
   );
 }
 
-const CHIZMA_HASH = "#chizma-sahna";
-
-/** Keeps the workspace in the URL hash (#chizma-sahna), so the section can be bookmarked. */
-function useWorkspaceHash() {
-  useEffect(() => {
-    const fromHash = () =>
-      useEditorStore.getState().setWorkspace(location.hash === CHIZMA_HASH ? "chizma" : "studio");
-    fromHash();
-    window.addEventListener("hashchange", fromHash);
-    const unsub = useEditorStore.subscribe((s, prev) => {
-      if (s.workspace === prev.workspace) return;
-      const hash = s.workspace === "chizma" ? CHIZMA_HASH : "";
-      if (location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
-    });
-    return () => {
-      window.removeEventListener("hashchange", fromHash);
-      unsub();
-    };
-  }, []);
-}
-
 export function Editor() {
   const panels = useEditorStore((s) => s.panels);
-  const workspace = useEditorStore((s) => s.workspace);
-  const chizmaLoaded = useEditorStore((s) => s.chizmaLoaded);
   useEditorShortcuts();
   useProjectPersistence();
-  useWorkspaceHash();
 
-  const studio = workspace === "studio";
   const columns = [panels.library && "240px", "minmax(0,1fr)", panels.properties && "300px"]
     .filter(Boolean)
     .join(" ");
@@ -77,15 +50,7 @@ export function Editor() {
       <Toolbar />
       <RenderDialog />
 
-      {/* Mounted on first open and then only hidden, so its scene survives tab switches. */}
-      {chizmaLoaded && (
-        <div className={studio ? "hidden" : "flex min-h-0 flex-1"}>
-          <ChizmaSahna />
-        </div>
-      )}
-
-      {/* The studio viewport is unmounted while Chizma Sahna runs: two WebGL loops at once halve the frame rate. */}
-      {studio && <StudioWorkspace panels={panels} columns={columns} />}
+      <StudioWorkspace panels={panels} columns={columns} />
     </div>
   );
 }
