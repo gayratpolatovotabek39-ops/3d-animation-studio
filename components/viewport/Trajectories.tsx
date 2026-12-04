@@ -4,9 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Line } from "@react-three/drei";
 import { useShallow } from "zustand/react/shallow";
-import { evaluateKeyframes } from "@/lib/animation";
+import { poseAt } from "@/lib/animation";
 import { aimPointAt, lookRotation } from "@/lib/camera";
-import { getPathCurve, samplePath, simplifyStroke } from "@/lib/trajectory";
+import { getPathCurve, simplifyStroke } from "@/lib/trajectory";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
 import { useSelectionStore } from "@/store/selectionStore";
@@ -207,18 +207,8 @@ function AnimationEvaluator() {
     for (const id of order) {
       const obj: SceneObject | undefined = objects[id];
       if (!obj) continue;
-      const k = obj.keyframes?.length ? evaluateKeyframes(obj.keyframes, frame) : null;
-      const position: Vec3 = k ? [...k.position] : [...obj.position];
-      const rotation: Vec3 = k ? [...k.rotation] : [...obj.rotation];
-      const s = obj.path ? samplePath(obj.path, frame) : null;
-      if (s && obj.path) {
-        position[0] = s.x; // keep the (keyed) height
-        position[2] = s.z;
-        // Cameras look down -Z, everything else faces +Z.
-        if (obj.path.faceDirection) rotation[1] = s.yaw + (obj.type === "camera" ? Math.PI : 0);
-      }
-      if (!k && !s) continue;
-      updateTransform(id, { position, rotation, ...(k ? { scale: [...k.scale] as Vec3 } : {}) });
+      const pose = poseAt(obj, frame);
+      if (pose) updateTransform(id, pose);
     }
   }, [frame, paths, keys]);
 

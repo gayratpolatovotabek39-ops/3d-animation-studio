@@ -11,6 +11,7 @@ import type {
   LightProps,
   MaterialProps,
   MeshObject,
+  PhysicsProps,
   SceneObject,
   Trajectory,
   Vec3,
@@ -60,6 +61,8 @@ interface SceneState {
   updateCamera: (id: string, patch: Partial<Pick<CameraObject, "fov" | "aims">>) => void;
   /** Set or clear an object's trajectory. */
   setPath: (id: string, path: Trajectory | null) => void;
+  /** Set or clear an object's physics settings. */
+  setPhysics: (id: string, physics: PhysicsProps | null) => void;
 
   updateWorld: (patch: Partial<WorldSettings>) => void;
 
@@ -174,6 +177,8 @@ export const useSceneStore = create<SceneState>()((set) => ({
   // Path keys on the timeline are regenerated with every path change.
   setPath: (id, path) =>
     set((s) => patchObject(s, id, (obj) => ({ ...obj, path, keyframes: bakePathKeys(obj, path) }))),
+
+  setPhysics: (id, physics) => set((s) => patchObject(s, id, (obj) => ({ ...obj, physics }))),
 
   updateWorld: (patch) => set((s) => ({ world: { ...s.world, ...patch } })),
 }));

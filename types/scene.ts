@@ -86,6 +86,27 @@ export interface Trajectory {
   autoKeys?: boolean;
 }
 
+/**
+ * How an object takes part in the physics simulation (Chizma Sahna's cannon physics).
+ * - dynamic: falls, collides, tumbles; its motion is baked into keyframes.
+ * - static: a fixed obstacle others hit (walls, ramps, rocks).
+ * - kinematic: keeps its own animation (keys / path) and pushes dynamic objects out of the way,
+ *   e.g. a walking character or a driving car knocking boxes over.
+ */
+export type PhysicsBodyType = "dynamic" | "static" | "kinematic";
+
+export interface PhysicsProps {
+  body: PhysicsBodyType;
+  /** kg (dynamic only). */
+  mass: number;
+  /** 0–1 surface grip. */
+  friction: number;
+  /** 0–1 restitution: 0 = dead stop, 1 = bounces back fully. */
+  bounciness: number;
+  /** Start velocity in m/s (dynamic only), e.g. to throw something. */
+  velocity: Vec3;
+}
+
 interface BaseObject {
   id: string;
   name: string;
@@ -97,6 +118,8 @@ interface BaseObject {
   path?: Trajectory | null;
   /** Transform keyframes, sorted by frame. */
   keyframes?: Keyframe[];
+  /** Physics settings; absent/null = not simulated. */
+  physics?: PhysicsProps | null;
 }
 
 export type Easing = "linear" | "ease" | "constant";
@@ -111,6 +134,8 @@ export interface Keyframe {
   easing: Easing;
   /** Generated from the trajectory (replaced whenever the path changes). */
   fromPath?: boolean;
+  /** Baked by the physics simulation (replaced on every re-bake, removed by "Clear bake"). */
+  fromPhysics?: boolean;
 }
 
 export interface MeshObject extends BaseObject {
@@ -232,6 +257,14 @@ export interface WeatherSettings {
   leaves?: boolean;
 }
 
+/** Scene-wide physics settings. */
+export interface PhysicsWorldSettings {
+  /** m/s² downwards (Earth 9.82, Moon 1.62). */
+  gravity: number;
+  /** Solid ground at y = 0. */
+  ground: boolean;
+}
+
 /** Scene-wide environment: background, ambient light, reflections and fog. */
 export interface WorldSettings {
   backgroundColor: string;
@@ -244,4 +277,5 @@ export interface WorldSettings {
   /** Camera object used for rendering (null = render the viewport view). */
   activeCamera?: string | null;
   weather?: WeatherSettings;
+  physics?: PhysicsWorldSettings;
 }

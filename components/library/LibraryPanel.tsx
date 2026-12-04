@@ -25,6 +25,7 @@ import { useRef, useState, type ChangeEvent } from "react";
 import { Panel } from "@/components/ui/Panel";
 import { LibrarySection } from "./LibrarySection";
 import { PeopleSection } from "./PeopleSection";
+import { ScenarioSection } from "./ScenarioSection";
 import { createModelAsset, MODEL_ACCEPT } from "@/lib/models/modelLoader";
 import { useAssetStore } from "@/store/assetStore";
 import { ENV_ASSET_LABELS, ENV_ASSET_TYPES } from "@/lib/assets/environment";
@@ -243,6 +244,7 @@ export function LibraryPanel() {
   return (
     <Panel title="Library" icon={Layers}>
       <div className="flex flex-col gap-3 p-2">
+        <ScenarioSection />
         <MyModels />
         <ModelAnimations />
         <PeopleSection />

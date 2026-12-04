@@ -3,6 +3,7 @@
 import { ColorField } from "@/components/ui/ColorField";
 import { NumberField } from "@/components/ui/NumberField";
 import { Checkbox, Section } from "@/components/ui/Section";
+import { PhysicsWorldSection } from "./PhysicsSection";
 import { useSceneStore } from "@/store/sceneStore";
 import { setAllLightsOn } from "@/lib/editorActions";
 import { DAYLIGHT_PRESETS } from "@/lib/lights";
@@ -123,6 +124,8 @@ export function WorldTab() {
       </Section>
 
       <WeatherSection />
+
+      <PhysicsWorldSection />
     </div>
   );
 }
