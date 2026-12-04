@@ -11,6 +11,7 @@ import { useEditorStore } from "@/store/editorStore";
 import { useIsActive, useIsSelected } from "@/store/selectionStore";
 import { useSelectOnClick } from "./selectOnClick";
 import type { ModelAsset, ModelObject } from "@/types/scene";
+import { CharacterEffect } from "./CharacterEffect";
 import { TransformGizmo } from "./TransformGizmo";
 
 const SELECTION_COLOR = "#f29d49";
@@ -121,6 +122,7 @@ export const SceneModel = memo(function SceneModel({ obj }: { obj: ModelObject }
           </ModelErrorBoundary>
         ) : null}
       </group>
+      {obj.effect && group && <CharacterEffect kind={obj.effect} target={group} />}
       {active && obj.visible && group && <TransformGizmo id={obj.id} object={group} />}
     </>
   );

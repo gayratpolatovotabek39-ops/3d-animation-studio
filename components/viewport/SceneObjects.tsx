@@ -12,6 +12,7 @@ import { useMaterialTexture } from "@/hooks/useMaterialTexture";
 import { useSceneStore } from "@/store/sceneStore";
 import { useIsActive, useIsSelected } from "@/store/selectionStore";
 import { useSelectOnClick } from "./selectOnClick";
+import { CharacterEffect } from "./CharacterEffect";
 import { SceneCamera } from "./SceneCamera";
 import { SceneModel } from "./SceneModel";
 import { TransformGizmo } from "./TransformGizmo";
@@ -109,6 +110,7 @@ const SceneMesh = memo(function SceneMesh({ obj }: { obj: MeshObject }) {
         <ObjectMaterial material={obj.material} vertexColors={isEnvAsset(obj.geometry)} />
         {selected && <SelectionOutline />}
       </mesh>
+      {obj.effect && mesh && <CharacterEffect kind={obj.effect} target={mesh} />}
       {active && obj.visible && mesh && <TransformGizmo id={obj.id} object={mesh} />}
     </>
   );

@@ -3,6 +3,7 @@ import { createDefaultWorld, createLightProps, rotationAimingAt } from "@/lib/li
 import { createDefaultMaterial } from "@/lib/materials/presets";
 import { bakePathKeys } from "@/lib/trajectory";
 import type {
+  CharacterEffect,
   CameraObject,
   ClipStrip,
   Keyframe,
@@ -63,6 +64,8 @@ interface SceneState {
   setPath: (id: string, path: Trajectory | null) => void;
   /** Set or clear an object's physics settings. */
   setPhysics: (id: string, physics: PhysicsProps | null) => void;
+  /** Attach a character effect (or null to remove it). */
+  setEffect: (id: string, effect: CharacterEffect | null) => void;
 
   updateWorld: (patch: Partial<WorldSettings>) => void;
 
@@ -179,6 +182,8 @@ export const useSceneStore = create<SceneState>()((set) => ({
     set((s) => patchObject(s, id, (obj) => ({ ...obj, path, keyframes: bakePathKeys(obj, path) }))),
 
   setPhysics: (id, physics) => set((s) => patchObject(s, id, (obj) => ({ ...obj, physics }))),
+
+  setEffect: (id, effect) => set((s) => patchObject(s, id, (obj) => ({ ...obj, effect }))),
 
   updateWorld: (patch) => set((s) => ({ world: { ...s.world, ...patch } })),
 }));

@@ -107,6 +107,14 @@ export interface PhysicsProps {
   velocity: Vec3;
 }
 
+/**
+ * Character effects (from Chizma Sahna): the body turns into a dark silhouette with glowing eyes.
+ * - ink:   👻 shadow ink, dark drops float up from the body
+ * - cyan:  💠 blue flame from the arms, a glowing mark on the chest, sparks
+ * - white: 🤍 white flame on the head, arms and feet, body fades to white light at the feet
+ */
+export type CharacterEffect = "ink" | "cyan" | "white";
+
 interface BaseObject {
   id: string;
   name: string;
@@ -120,6 +128,8 @@ interface BaseObject {
   keyframes?: Keyframe[];
   /** Physics settings; absent/null = not simulated. */
   physics?: PhysicsProps | null;
+  /** Character effect (meshes and models); absent/null = none. One effect per object. */
+  effect?: CharacterEffect | null;
 }
 
 export type Easing = "linear" | "ease" | "constant";

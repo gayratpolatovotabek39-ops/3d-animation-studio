@@ -6,6 +6,7 @@ import { isTree, swapTree, TREE_MODELS, treeThumb } from "@/lib/models/treeLibra
 import { MathUtils } from "three";
 import { NumberField } from "@/components/ui/NumberField";
 import { Checkbox, Section } from "@/components/ui/Section";
+import { EffectsSection } from "./EffectsSection";
 import { PhysicsSection } from "./PhysicsSection";
 import { addStrip, deleteSelected, duplicateSelected } from "@/lib/editorActions";
 import { createTrajectory, framesForSpeed, getPathCurve, PATH_SPEEDS } from "@/lib/trajectory";
@@ -371,6 +372,8 @@ export function ObjectTab({ obj }: { obj: SceneObject }) {
       </Section>
 
       <PathSection obj={obj} />
+
+      {(obj.type === "mesh" || obj.type === "model") && <EffectsSection obj={obj} />}
 
       {(obj.type === "mesh" || obj.type === "model") && <PhysicsSection obj={obj} />}
 
