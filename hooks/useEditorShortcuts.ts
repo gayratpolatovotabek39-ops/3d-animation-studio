@@ -22,6 +22,8 @@ export function useEditorShortcuts() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return;
+      // Studio shortcuts stay quiet while the Chizma Sahna workspace is shown.
+      if (useEditorStore.getState().workspace !== "studio") return;
       // Animation keys (arrows may auto-repeat to scrub).
       if (!e.ctrlKey && !e.metaKey) {
         const ed = useEditorStore.getState();

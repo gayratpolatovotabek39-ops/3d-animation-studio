@@ -1,0 +1,52 @@
+/* 🧊 Blender paneli: Outliner + Properties (o'ngda), Timeline (pastda). Blender'ning to'q mavzusi. */
+#blMid{display:flex;flex:1;min-height:0;min-width:0}
+#blMid #stage{flex:1;min-width:0}
+#blSide,#blTime{display:none;--b0:#1d1d1d;--b1:#2b2b2b;--b2:#3d3d3d;--b3:#545454;--bt:#e6e6e6;--bm:#9a9a9a;--bo:#e8892c;--bk:#f0c542;--bg:#5fa35a;
+  font:12px/1.35 var(--body);color:var(--bt);background:var(--b1)}
+#stageWrap.bl #blSide{display:flex}
+#stageWrap.bl #blTime{display:flex}
+#blSide{width:250px;flex:none;flex-direction:column;border-left:1px solid var(--b0);min-height:0}
+#blSide h3{margin:0;padding:5px 8px;font:600 12px var(--body);background:var(--b2);border-bottom:1px solid var(--b0);display:flex;align-items:center;gap:6px}
+#blSide h3 small{color:var(--bm);font-weight:400;margin-left:auto}
+#blOut{flex:1 1 50%;overflow-y:auto;min-height:80px;border-bottom:1px solid var(--b0)}
+#blOut details{border:0;border-bottom:1px solid #242424;padding:0}
+#blOut summary{cursor:pointer;padding:3px 8px;color:var(--bm);user-select:none;font:600 12px var(--body)}
+#blOut summary b{color:var(--bt);font-weight:400;margin-left:4px}
+.blRow{display:flex;align-items:center;gap:6px;padding:2px 8px 2px 20px;cursor:pointer;white-space:nowrap}
+.blRow:hover{background:#353535}
+.blRow.on{background:#4772b3;color:#fff}
+.blRow .n{flex:1;overflow:hidden;text-overflow:ellipsis}
+.blRow .k{color:var(--bk);font-size:10px}
+.blRow .eye{background:none;border:0;color:var(--bm);cursor:pointer;padding:0 2px;font-size:13px;line-height:1}
+.blRow .eye.off{opacity:.35}
+#blProp{flex:1 1 50%;overflow-y:auto;min-height:120px;padding-bottom:8px}
+#blProp .none{color:var(--bm);padding:10px}
+#blProp .pname{padding:6px 8px;font-weight:600;display:flex;gap:6px;align-items:center}
+#blProp .pname span{flex:1}
+.blGrp{padding:4px 8px}
+.blGrp .gt{display:flex;align-items:center;color:var(--bm);margin-bottom:2px}
+.blGrp .gt span{flex:1}
+.blF{display:grid;grid-template-columns:16px 1fr;align-items:center;gap:0 4px;margin:1px 0}
+.blF label{color:var(--bm);cursor:ew-resize;user-select:none;text-align:center;font-weight:600}
+.blF label.x{color:#e0565b}.blF label.y{color:#7fbf4f}.blF label.z{color:#5b8ee6}
+.blF input{width:100%;background:var(--b3);color:var(--bt);border:1px solid #1a1a1a;border-radius:4px;padding:2px 6px;font:12px var(--mono);text-align:right}
+.blF input:focus{outline:1px solid var(--bo);background:#222}
+.blF input:disabled{opacity:.5}
+.blF.anim input{background:#44623f}
+.blF.key input{background:#8a7428;color:#fff}
+#blSide button,#blTime button,#blBar label,#blTime select,#blTime input{background:var(--b3);color:var(--bt);border:1px solid #1a1a1a;border-radius:4px;font:12px var(--body);padding:2px 7px;cursor:pointer;line-height:1.4}
+#blSide button:hover,#blTime button:hover{background:#646464}
+#blSide button:focus-visible,#blTime button:focus-visible{outline:1px solid var(--bo);outline-offset:0}
+#blBar label{background:none;border:0;padding:0;cursor:default}
+#blSide button.kd,#blTime button.kd{color:var(--bk)}
+#blTime button[aria-pressed=true]{background:var(--bo);color:#111}
+#blTime{flex:none;flex-direction:column;border-top:1px solid var(--b0)}
+#blBar{display:flex;align-items:center;gap:5px;padding:4px 8px;flex-wrap:wrap;background:var(--b2)}
+#blBar .sp{flex:1}
+#blBar label{display:flex;align-items:center;gap:3px;color:var(--bm)}
+#blBar input[type=number]{width:54px;text-align:right;font-family:var(--mono);cursor:text}
+#blBar input[type=checkbox]{accent-color:var(--bo)}
+#blRuler{display:block;width:100%;height:58px;cursor:col-resize;background:var(--b1);touch-action:none}
+#blHint{padding:2px 8px 4px;color:var(--bm);font-size:11px}
+#blBtn[aria-pressed=true]{background:#e8892c;color:#111;border-color:#111}
+@media (max-width:900px){ #blSide{width:200px} }

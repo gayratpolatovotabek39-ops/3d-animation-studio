@@ -25,7 +25,7 @@ export const PBR_MATERIALS: PbrMaterialDef[] = [
   { id: "rock_face_04", name: "Rock Face", repeat: 1 },
 ];
 
-export const pbrUrl = (id: string, map: "diff" | "nor" | "rough") => `/textures/pbr/${id}/${map}.jpg`;
+export const pbrUrl = (id: string, map: "diff" | "nor" | "rough") => `textures/pbr/${id}/${map}.jpg`;
 export const pbrTexId = (id: string, map: "diff" | "nor" | "rough") => `pbr:${id}:${map}`;
 
 /** Texture assets for every PBR map (always available, never saved into projects). */

@@ -27,13 +27,13 @@ export const TREE_MODELS: TreeModelDef[] = [
   { id: "acacia", name: "Acacia", height: 7 },
 ];
 
-export const treeThumb = (id: string) => `/models/trees/${id}.png`;
+export const treeThumb = (id: string) => `models/trees/${id}.png`;
 
 async function ensureTreeAsset(def: TreeModelDef) {
   const assetId = `tree:${def.id}`;
   const store = useAssetStore.getState();
   if (!store.models[assetId]) {
-    store.putModel(await createUrlModelAsset(assetId, `${def.name} Tree`, `/models/trees/${def.id}.glb`, def.height));
+    store.putModel(await createUrlModelAsset(assetId, `${def.name} Tree`, `models/trees/${def.id}.glb`, def.height));
   }
   return assetId;
 }

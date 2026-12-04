@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Box, Check } from "lucide-react";
+import { Box, Check, Clapperboard } from "lucide-react";
 import { deleteSelected, duplicateSelected } from "@/lib/editorActions";
 import { projectCommands } from "@/hooks/useProjectPersistence";
 import { useEditorStore } from "@/store/editorStore";
@@ -23,8 +23,15 @@ interface Menu {
   items: MenuItem[];
 }
 
+const WORKSPACES = [
+  { id: "studio", label: "Studio", Icon: Box },
+  { id: "chizma", label: "Chizma Sahna", Icon: Clapperboard },
+] as const;
+
 export function Toolbar() {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const workspace = useEditorStore((s) => s.workspace);
+  const setWorkspace = useEditorStore((s) => s.setWorkspace);
   const barRef = useRef<HTMLDivElement>(null);
 
   const panels = useEditorStore((s) => s.panels);
@@ -122,7 +129,7 @@ export function Toolbar() {
         </span>
       </div>
 
-      <nav className="flex items-center" role="menubar">
+      <nav className={`flex items-center ${workspace === "studio" ? "" : "hidden"}`} role="menubar">
         {menus.map((menu) => {
           const isOpen = openMenu === menu.label;
           return (
@@ -174,6 +181,24 @@ export function Toolbar() {
           );
         })}
       </nav>
+
+      <div className="ml-auto flex items-center gap-0.5 rounded bg-ed-bg p-0.5" role="tablist" aria-label="Workspace">
+        {WORKSPACES.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={workspace === id}
+            className={`flex items-center gap-1.5 rounded px-2.5 py-0.5 text-xs ${
+              workspace === id ? "bg-ed-accent text-white" : "text-ed-muted hover:bg-ed-hover hover:text-ed-text"
+            }`}
+            onClick={() => setWorkspace(id)}
+          >
+            <Icon size={13} />
+            {label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

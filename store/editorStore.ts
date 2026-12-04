@@ -1,8 +1,14 @@
 import { create } from "zustand";
 
 export type PanelId = "library" | "properties" | "timeline";
+/** Top-level workspace: the R3F studio, or the embedded Chizma Sahna engine. */
+export type Workspace = "studio" | "chizma";
 
 interface EditorState {
+  workspace: Workspace;
+  /** Chizma Sahna stays mounted after first open, so switching back keeps its scene. */
+  chizmaLoaded: boolean;
+  setWorkspace: (workspace: Workspace) => void;
   panels: Record<PanelId, boolean>;
   showGrid: boolean;
   showGizmo: boolean;
@@ -39,6 +45,10 @@ interface EditorState {
 }
 
 export const useEditorStore = create<EditorState>()((set) => ({
+  workspace: "studio",
+  chizmaLoaded: false,
+  setWorkspace: (workspace) =>
+    set((s) => ({ workspace, playing: false, chizmaLoaded: s.chizmaLoaded || workspace === "chizma" })),
   panels: { library: true, properties: true, timeline: true },
   showGrid: true,
   showGizmo: true,

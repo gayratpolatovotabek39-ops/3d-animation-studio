@@ -46,7 +46,7 @@ export const PEOPLE: PersonDef[] = [
   { id: "brute", name: "Brute", group: "chars" },
 ];
 
-const base = (p: PersonDef) => `/models/people/${p.group}/${p.id}`;
+const base = (p: PersonDef) => `models/people/${p.group}/${p.id}`;
 export const personThumb = (p: PersonDef) => `${base(p)}.png`;
 
 /** Add a person (loads its asset the first time), scaled to 1.75 m. */
