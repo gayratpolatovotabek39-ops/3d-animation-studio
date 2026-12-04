@@ -2,7 +2,7 @@ import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { createDefaultScene, useSceneStore } from "@/store/sceneStore";
 import { useSelectionStore } from "@/store/selectionStore";
-import type { ModelAsset, SceneObject, TextureAsset, WorldSettings } from "@/types/scene";
+import type { ModelAsset, MotionAsset, SceneObject, TextureAsset, WorldSettings } from "@/types/scene";
 
 /**
  * Save / load. A project is one JSON file holding the scene, the timeline
@@ -21,13 +21,13 @@ export interface ProjectFile {
   savedAt: string;
   scene: { objects: Record<string, SceneObject>; order: string[]; world: WorldSettings };
   timeline: { frameStart: number; frameEnd: number; fps: number };
-  assets: { textures: TextureAsset[]; models: ModelAsset[] };
+  assets: { textures: TextureAsset[]; models: ModelAsset[]; motions?: MotionAsset[] };
 }
 
 export function serializeProject(): ProjectFile {
   const { objects, order, world } = useSceneStore.getState();
   const ed = useEditorStore.getState();
-  const { textures, models } = useAssetStore.getState();
+  const { textures, models, motions } = useAssetStore.getState();
   return {
     format: FORMAT,
     version: VERSION,
@@ -35,7 +35,11 @@ export function serializeProject(): ProjectFile {
     savedAt: new Date().toISOString(),
     scene: { objects, order, world },
     timeline: { frameStart: ed.frameStart, frameEnd: ed.frameEnd, fps: ed.fps },
-    assets: { textures: Object.values(textures).filter((t) => t.kind === "image"), models: Object.values(models) },
+    assets: {
+      textures: Object.values(textures).filter((t) => t.kind === "image"),
+      models: Object.values(models),
+      motions: Object.values(motions),
+    },
   };
 }
 
@@ -52,7 +56,7 @@ export function applyProject(data: unknown) {
   ed.setDrawingPathFor(null);
   useSelectionStore.getState().select(null);
   // Assets first, so objects referencing them render immediately.
-  useAssetStore.getState().loadAssets(p.assets?.textures ?? [], p.assets?.models ?? []);
+  useAssetStore.getState().loadAssets(p.assets?.textures ?? [], p.assets?.models ?? [], p.assets?.motions ?? []);
   const def = createDefaultScene();
   useSceneStore.getState().loadScene({
     objects: p.scene.objects,

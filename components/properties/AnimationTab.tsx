@@ -6,6 +6,7 @@ import { NumberField } from "@/components/ui/NumberField";
 import { Checkbox, Section } from "@/components/ui/Section";
 import { addStrip, removeStrip, updateStrip } from "@/lib/editorActions";
 import { MODEL_ACCEPT, withAnimationFile } from "@/lib/models/modelLoader";
+import { motionClipName, motionIdOf, motionLoops } from "@/lib/animation/motions";
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
@@ -20,6 +21,8 @@ const btnCls =
 export function AnimationTab({ obj }: { obj: ModelObject }) {
   const asset = useAssetStore((s) => s.models[obj.modelId]);
   const putModel = useAssetStore((s) => s.putModel);
+  const motions = useAssetStore((s) => s.motions);
+  const motionList = Object.values(motions);
   const setModelShadows = useSceneStore((s) => s.setModelShadows);
   const currentFrame = useEditorStore((s) => s.currentFrame);
   const setFrame = useEditorStore((s) => s.setFrame);
@@ -29,7 +32,35 @@ export function AnimationTab({ obj }: { obj: ModelObject }) {
   const fileRef = useRef<HTMLInputElement>(null);
 
   if (!asset) return <p className="p-3 text-[11px] text-ed-muted">Model file is missing.</p>;
-  const chosen = clip || asset.clips[0]?.name || "";
+  const chosen = clip || asset.clips[0]?.name || (motionList[0] ? motionClipName(motionList[0].id) : "");
+  const chosenMotion = motions[motionIdOf(chosen) ?? ""];
+  const addChosen = () => addStrip(obj.id, chosen, chosenMotion ? { loop: motionLoops(chosenMotion) } : {});
+
+  /** Options: this model's own clips, then the Motion library (any character). */
+  const clipOptions = (
+    <>
+      {asset.clips.length > 0 && (
+        <optgroup label="This model">
+          {asset.clips.map((c) => (
+            <option key={c.name} value={c.name}>
+              {c.name} ({c.duration.toFixed(1)}s)
+            </option>
+          ))}
+        </optgroup>
+      )}
+      {motionList.length > 0 && (
+        <optgroup label="Motion library">
+          {motionList.map((m) => (
+            <option key={m.id} value={motionClipName(m.id)}>
+              {m.name} ({m.duration.toFixed(1)}s)
+            </option>
+          ))}
+        </optgroup>
+      )}
+    </>
+  );
+  const known = (name: string) =>
+    asset.clips.some((c) => c.name === name) || Boolean(motions[motionIdOf(name) ?? ""]);
 
   const onAnimFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -51,19 +82,15 @@ export function AnimationTab({ obj }: { obj: ModelObject }) {
   return (
     <div className="flex flex-col gap-2 p-2">
       <Section title="Animations">
-        {asset.clips.length ? (
+        {asset.clips.length || motionList.length ? (
           <div className="flex items-center gap-1.5">
             <select aria-label="Animation clip" className={selectCls} value={chosen} onChange={(e) => setClip(e.target.value)}>
-              {asset.clips.map((c) => (
-                <option key={c.name} value={c.name}>
-                  {c.name} ({c.duration.toFixed(1)}s)
-                </option>
-              ))}
+              {clipOptions}
             </select>
             <button
               type="button"
               className={btnCls}
-              onClick={() => addStrip(obj.id, chosen)}
+              onClick={addChosen}
               title={`Play this animation from frame ${currentFrame}`}
             >
               <Plus size={13} />
@@ -71,7 +98,9 @@ export function AnimationTab({ obj }: { obj: ModelObject }) {
             </button>
           </div>
         ) : (
-          <p className="text-[10px] text-ed-muted">This model has no animations yet. Add an animation file below.</p>
+          <p className="text-[10px] text-ed-muted">
+            No animations yet. Import motions in Library → Motion Library, or add an animation file below.
+          </p>
         )}
         <button type="button" className={btnCls} disabled={busy} onClick={() => fileRef.current?.click()}>
           {busy ? <Loader2 size={13} className="animate-spin" /> : <FilePlus2 size={13} />}
@@ -80,8 +109,8 @@ export function AnimationTab({ obj }: { obj: ModelObject }) {
         <input ref={fileRef} type="file" accept={MODEL_ACCEPT} className="hidden" onChange={onAnimFile} />
         {error && <p className="text-[10px] text-red-300">{error}</p>}
         <p className="text-[10px] leading-relaxed text-ed-muted">
-          Tip: from Mixamo download each animation as FBX &quot;Without Skin&quot; and add it here. Bone names must match the
-          character.
+          Mixamo FBX (with or without skin) works on every humanoid character: bones are matched by body part, so the
+          low-poly people play them too.
         </p>
       </Section>
 
@@ -98,12 +127,8 @@ export function AnimationTab({ obj }: { obj: ModelObject }) {
                 value={s.clip}
                 onChange={(e) => updateStrip(obj.id, s.id, { clip: e.target.value })}
               >
-                {asset.clips.map((c) => (
-                  <option key={c.name} value={c.name}>
-                    {c.name}
-                  </option>
-                ))}
-                {!asset.clips.some((c) => c.name === s.clip) && <option value={s.clip}>{s.clip} (missing)</option>}
+                {clipOptions}
+                {!known(s.clip) && <option value={s.clip}>{motionIdOf(s.clip) ? "motion" : s.clip} (missing)</option>}
               </select>
               <button
                 type="button"

@@ -2,6 +2,8 @@
 
 import { useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { updateStrip } from "@/lib/editorActions";
+import { clipLabel } from "@/lib/animation/motions";
+import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
 import type { SceneObject } from "@/types/scene";
@@ -90,6 +92,7 @@ export function TimelineTracks({ obj, range }: { obj: SceneObject; range: Range 
   const setFrame = useEditorStore((s) => s.setFrame);
   const setPath = useSceneStore((s) => s.setPath);
   const objects = useSceneStore((s) => s.objects);
+  const motions = useAssetStore((s) => s.motions);
   const keys = obj.keyframes ?? [];
   const pct = (f: number) => ((f - range.frameStart) / range.span) * 100;
 
@@ -174,10 +177,10 @@ export function TimelineTracks({ obj, range }: { obj: SceneObject; range: Range 
               length={s.length}
               range={range}
               className="bg-[#3d7cc9]/85"
-              title={`${s.clip}: frames ${s.startFrame}–${s.startFrame + s.length}`}
+              title={`${clipLabel(s.clip, motions)}: frames ${s.startFrame}–${s.startFrame + s.length}`}
               onChange={(startFrame, length) => updateStrip(obj.id, s.id, { startFrame, length })}
             >
-              {s.clip}
+              {clipLabel(s.clip, motions)}
               {s.loop ? " ⟳" : ""}
             </Bar>
           ))}

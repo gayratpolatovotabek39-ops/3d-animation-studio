@@ -4,8 +4,8 @@ import { createUrlModelAsset } from "./modelLoader";
 
 /**
  * People models brought over from Chizma Sahna, in /public/models/people/<group>/<id>.glb.
- * They come without animations: add Mixamo moves in Properties → Animation
- * ("Add animation file"), then use them from Library → Model Animations.
+ * They come without animations: play Motion Library clips on them (retargeted
+ * to their skeleton), or add files in Properties → Animation.
  */
 export interface PersonDef {
   id: string;

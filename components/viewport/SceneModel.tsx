@@ -5,6 +5,7 @@ import { useThree } from "@react-three/fiber";
 import { AnimationMixer, Box3, Vector3, type Group, type Mesh, type Object3D } from "three";
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import { inPlaceClip, loadModelAsset, type LoadedModel } from "@/lib/models/modelLoader";
+import { motionClipFor, motionIdOf } from "@/lib/animation/motions";
 import { evaluateStrips } from "@/lib/models/strips";
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
@@ -39,14 +40,21 @@ function useStripAnimation(root: Object3D, loaded: LoadedModel, obj: ModelObject
   const frame = useEditorStore((s) => s.currentFrame);
   const fps = useEditorStore((s) => s.fps);
   const invalidate = useThree((s) => s.invalidate);
+  const motions = useAssetStore((s) => s.motions);
   const mixer = useMemo(() => new AnimationMixer(root), [root]);
   useEffect(() => () => void mixer.stopAllAction(), [mixer]);
 
   useEffect(() => {
-    const poses = evaluateStrips(obj.strips, frame, fps, (name) => loaded.clips.get(name)?.duration ?? 0);
+    // A model clip, or a Motion library clip retargeted onto this skeleton.
+    const clipOf = (name: string) => {
+      const id = motionIdOf(name);
+      if (!id) return loaded.clips.get(name);
+      return motions[id] ? (motionClipFor(loaded, motions[id]) ?? undefined) : undefined;
+    };
+    const poses = evaluateStrips(obj.strips, frame, fps, (name) => clipOf(name)?.duration ?? 0);
     mixer.stopAllAction();
     for (const p of poses) {
-      const base = loaded.clips.get(p.strip.clip);
+      const base = clipOf(p.strip.clip);
       if (!base) continue;
       const action = mixer.clipAction(p.strip.inPlace ? inPlaceClip(base) : base);
       action.reset().play();
@@ -55,7 +63,7 @@ function useStripAnimation(root: Object3D, loaded: LoadedModel, obj: ModelObject
     }
     mixer.update(0);
     invalidate();
-  }, [mixer, loaded, obj.strips, frame, fps, invalidate]);
+  }, [mixer, loaded, motions, obj.strips, frame, fps, invalidate]);
 }
 
 function ModelContent({ asset, obj, selected }: { asset: ModelAsset; obj: ModelObject; selected: boolean }) {

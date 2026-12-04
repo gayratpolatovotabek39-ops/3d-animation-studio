@@ -51,7 +51,7 @@ export function PeopleSection() {
         ))}
         {error && <p className="text-[10px] text-red-300">{error}</p>}
         <p className="text-[9px] leading-snug text-ed-muted">
-          To make them move: Properties → Animation → add a Mixamo animation file.
+          To make them move: import Mixamo FBX motions in Motion Library, select a person and click a motion.
         </p>
       </div>
     </LibrarySection>

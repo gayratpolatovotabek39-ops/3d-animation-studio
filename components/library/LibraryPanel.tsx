@@ -24,6 +24,7 @@ import {
 import { useRef, useState, type ChangeEvent } from "react";
 import { Panel } from "@/components/ui/Panel";
 import { LibrarySection } from "./LibrarySection";
+import { MotionsSection } from "./MotionsSection";
 import { PeopleSection } from "./PeopleSection";
 import { ScenarioSection } from "./ScenarioSection";
 import { createModelAsset, MODEL_ACCEPT } from "@/lib/models/modelLoader";
@@ -246,6 +247,7 @@ export function LibraryPanel() {
       <div className="flex flex-col gap-3 p-2">
         <ScenarioSection />
         <MyModels />
+        <MotionsSection />
         <ModelAnimations />
         <PeopleSection />
         {categories.map((cat) => (

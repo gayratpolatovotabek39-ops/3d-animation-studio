@@ -2,6 +2,7 @@ import { AnimationClip, Box3, PropertyBinding, Vector3, type KeyframeTrack, type
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import { captureRig, retargetClip, type RigData } from "@/lib/animation/retarget";
 import type { ClipInfo, ModelAsset, ModelFormat, ModelSource } from "@/types/scene";
 
 /**
@@ -12,7 +13,7 @@ import type { ClipInfo, ModelAsset, ModelFormat, ModelSource } from "@/types/sce
 export const MODEL_ACCEPT = ".glb,.gltf,.fbx";
 export const MAX_MODEL_BYTES = 80 * 1024 * 1024;
 
-interface ParsedSource {
+export interface ParsedSource {
   scene: Object3D;
   animations: AnimationClip[];
 }
@@ -21,7 +22,12 @@ export interface LoadedModel {
   scene: Object3D;
   /** Clips by the unique names listed in ModelAsset.clips. */
   clips: Map<string, AnimationClip>;
+  /** The model's skeleton, for retargeting Motion library clips onto it. */
+  rig: RigData;
 }
+
+/** FBX files often carry an extra empty "Take 001": skip clips with no motion. */
+export const usableClips = (clips: AnimationClip[]) => clips.filter((c) => c.tracks.length > 0 && c.duration > 0);
 
 export function formatFromName(fileName: string): ModelFormat | null {
   const ext = fileName.toLowerCase().split(".").pop();
@@ -30,7 +36,7 @@ export function formatFromName(fileName: string): ModelFormat | null {
   return null;
 }
 
-async function parseSource(source: ModelSource): Promise<ParsedSource> {
+export async function parseSource(source: ModelSource): Promise<ParsedSource> {
   const buffer = await (await fetch(source.src)).arrayBuffer();
   if (source.format === "fbx") {
     const group = new FBXLoader().parse(buffer, "");
@@ -49,10 +55,10 @@ function nameClips(parsed: ParsedSource[], sources: ModelSource[]) {
   const used = new Set<string>();
   const out: { info: ClipInfo; clip: AnimationClip }[] = [];
   parsed.forEach((p, si) =>
-    p.animations.forEach((clip, ci) => {
+    usableClips(p.animations).forEach((clip, ci, all) => {
       const fileBase = sources[si].name.replace(/\.[^.]+$/, "");
       let name = !clip.name || /mixamo\.com|^take ?\d*$|^animation/i.test(clip.name) ? fileBase : clip.name;
-      if (p.animations.length > 1 && name === fileBase) name = `${fileBase} ${ci + 1}`;
+      if (all.length > 1 && name === fileBase) name = `${fileBase} ${ci + 1}`;
       let unique = name;
       for (let n = 2; used.has(unique); n++) unique = `${name} (${n})`;
       used.add(unique);
@@ -71,9 +77,18 @@ export function loadModelAsset(asset: ModelAsset): Promise<LoadedModel> {
   if (!p) {
     p = Promise.all(asset.sources.map(parseSource)).then((parsed) => {
       const scene = parsed[0].scene;
+      const rig = captureRig(scene);
       const clips = new Map<string, AnimationClip>();
-      for (const { info, clip } of nameClips(parsed, asset.sources)) clips.set(info.name, retarget(clip, scene));
-      return { scene, clips };
+      for (const { info, clip } of nameClips(parsed, asset.sources)) {
+        // Same skeleton (bone names match): use the clip as it is. Made for
+        // another skeleton (Mixamo FBX on a low-poly person): retarget it by
+        // body part; non-humanoids keep whatever tracks match by name.
+        const byName = retarget(clip, scene);
+        const sameRig = info.source === 0 || byName.tracks.length >= clip.tracks.length * 0.9;
+        const other = sameRig ? null : retargetClip(clip, captureRig(parsed[info.source].scene), rig);
+        clips.set(info.name, other ?? byName);
+      }
+      return { scene, clips, rig };
     });
     cache.set(key, p);
   }
@@ -128,7 +143,7 @@ export function inPlaceClip(clip: AnimationClip): AnimationClip {
   return c;
 }
 
-function readDataUrl(file: File): Promise<string> {
+export function readDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result));

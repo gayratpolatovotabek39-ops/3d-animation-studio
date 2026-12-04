@@ -15,6 +15,7 @@ import type {
 import { withKeyframe } from "@/lib/animation";
 import { DEFAULT_FOV, lookRotation, newAimKey, pointAhead } from "@/lib/camera";
 import { newStrip } from "@/lib/models/strips";
+import { clipDuration } from "@/lib/animation/motions";
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
@@ -209,8 +210,9 @@ export function addStrip(objectId: string, clip: string, extra: Partial<ClipStri
   const obj = useSceneStore.getState().objects[objectId];
   if (obj?.type !== "model") return;
   const ed = useEditorStore.getState();
-  const info = useAssetStore.getState().models[obj.modelId]?.clips.find((c) => c.name === clip);
-  const length = extra.length ?? Math.max(ed.fps, Math.round((info?.duration ?? 1) * ed.fps));
+  const { models, motions } = useAssetStore.getState();
+  const duration = clipDuration(clip, models[obj.modelId], motions) || 1;
+  const length = extra.length ?? Math.max(ed.fps, Math.round(duration * ed.fps));
   const strip = newStrip(clip, extra.startFrame ?? ed.currentFrame, length, extra);
   useSceneStore.getState().setStrips(objectId, [...obj.strips, strip]);
 }

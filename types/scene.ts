@@ -194,11 +194,28 @@ export interface ModelAsset {
 }
 
 /**
+ * A motion in the shared Motion library (walk, jump, fall… usually a Mixamo
+ * FBX). Stored without the mesh: just the clip and the skeleton it was made
+ * for, so it can be retargeted onto any humanoid character.
+ */
+export interface MotionAsset {
+  id: string;
+  name: string;
+  /** Seconds. */
+  duration: number;
+  /** AnimationClip.toJSON() of the original clip. */
+  clip: object;
+  /** Rest pose of the skeleton the clip was made for (see lib/animation/retarget.ts). */
+  rig: import("@/lib/animation/retarget").RigData;
+}
+
+/**
  * When a character plays which animation (an NLA-style strip on the timeline).
  * Strips don't overlap visually; when they do, the later one wins with a short blend.
  */
 export interface ClipStrip {
   id: string;
+  /** A clip of the model asset, or "motion:<id>" for a Motion library entry. */
   clip: string;
   startFrame: number;
   /** Length in frames. */
