@@ -7,7 +7,8 @@ import { PhysicsWorldSection } from "./PhysicsSection";
 import { useSceneStore } from "@/store/sceneStore";
 import { setAllLightsOn } from "@/lib/editorActions";
 import { DAYLIGHT_PRESETS } from "@/lib/lights";
-import type { FogSettings, WeatherSettings, WeatherType, WorldSettings } from "@/types/scene";
+import { DEFAULT_BLOOM } from "@/lib/render/bloom";
+import type { BloomSettings, FogSettings, WeatherSettings, WeatherType, WorldSettings } from "@/types/scene";
 
 const btn = "h-6 rounded bg-ed-field px-1 text-[11px] text-ed-text hover:bg-ed-hover";
 
@@ -123,6 +124,8 @@ export function WorldTab() {
         )}
       </Section>
 
+      <BloomSection />
+
       <WeatherSection />
 
       <PhysicsWorldSection />
@@ -185,6 +188,30 @@ function WeatherSection() {
             render) to see them. Presets also set sky color and fog.
           </p>
         </>
+    </Section>
+  );
+}
+
+/** Bloom: glow around bright pixels (neon / emissive materials, lamps). Applies to renders too. */
+function BloomSection() {
+  const bloom = useSceneStore((s) => s.world.bloom) ?? DEFAULT_BLOOM;
+  const updateWorld = useSceneStore((s) => s.updateWorld);
+  const set = (patch: Partial<BloomSettings>) => updateWorld({ bloom: { ...bloom, ...patch } });
+
+  return (
+    <Section title="Bloom (Glow)">
+      <Checkbox label="Enable Bloom" checked={bloom.enabled} onChange={(enabled) => set({ enabled })} />
+      {bloom.enabled && (
+        <>
+          <NumberField label="Strength" labelWidthClass="w-24" value={bloom.strength} min={0} max={3} step={0.01} precision={2} onChange={(strength) => set({ strength })} />
+          <NumberField label="Radius" labelWidthClass="w-24" value={bloom.radius} min={0} max={1} step={0.01} precision={2} onChange={(radius) => set({ radius })} />
+          <NumberField label="Threshold" labelWidthClass="w-24" value={bloom.threshold} min={0} max={2} step={0.01} precision={2} onChange={(threshold) => set({ threshold })} />
+          <p className="text-[10px] leading-relaxed text-ed-muted">
+            Bright things glow: Neon / Cyber materials (Emission strength above 1) and lights. Lower the threshold
+            to make more of the scene glow. Works best on a dark background.
+          </p>
+        </>
+      )}
     </Section>
   );
 }

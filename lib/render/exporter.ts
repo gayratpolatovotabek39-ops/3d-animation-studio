@@ -5,6 +5,7 @@ import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
 import { useSelectionStore } from "@/store/selectionStore";
+import { BloomRenderer } from "./bloom";
 import { getSceneCamera, renderState, tickEffects } from "./renderClock";
 import { WebmMuxer } from "./webmMuxer";
 
@@ -112,6 +113,9 @@ function createFrameRenderer(size: RenderSize, quality: RenderQuality) {
   const prevSize = gl.getSize(new Vector2());
   gl.setPixelRatio(1);
   gl.setSize(w * q.supersample, h * q.supersample, false);
+  // Bloom settings are read when the render starts.
+  const bloomSettings = useSceneStore.getState().world.bloom;
+  const bloom = bloomSettings?.enabled ? new BloomRenderer(gl) : null;
 
   return {
     canvas: out,
@@ -124,12 +128,14 @@ function createFrameRenderer(size: RenderSize, quality: RenderQuality) {
       renderCamera().getWorldQuaternion(cam.quaternion);
       cam.aspect = w / h;
       cam.updateProjectionMatrix();
-      gl.render(scene, cam);
+      if (bloom) bloom.render(scene, cam, w * q.supersample, h * q.supersample, bloomSettings!);
+      else gl.render(scene, cam);
       // Copy (and downscale when supersampling) in the same task — the WebGL
       // buffer is cleared after compositing.
       ctx.drawImage(gl.domElement, 0, 0, w * q.supersample, h * q.supersample, 0, 0, w, h);
     },
     dispose() {
+      bloom?.dispose();
       gl.setPixelRatio(prevPixelRatio);
       gl.setSize(prevSize.x, prevSize.y, false);
     },

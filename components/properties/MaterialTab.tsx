@@ -14,10 +14,15 @@ const MAX_TEXTURE_BYTES = 15 * 1024 * 1024;
 
 function PresetGrid({ objectId }: { objectId: string }) {
   const setMaterial = useSceneStore((s) => s.setMaterial);
+  const groups = [...new Set(MATERIAL_PRESETS.map((p) => p.group))];
 
   return (
-    <div className="grid grid-cols-5 gap-1.5">
-      {MATERIAL_PRESETS.map((p) => (
+    <div className="flex flex-col gap-2">
+      {groups.map((g) => (
+        <div key={g}>
+          <div className="mb-1 text-[10px] uppercase tracking-wide text-ed-muted">{g}</div>
+          <div className="grid grid-cols-5 gap-1.5">
+      {MATERIAL_PRESETS.filter((p) => p.group === g).map((p) => (
         <button
           key={p.id}
           type="button"
@@ -39,6 +44,9 @@ function PresetGrid({ objectId }: { objectId: string }) {
           />
           <span className="w-full truncate text-center text-[9px] leading-none text-ed-muted">{p.name}</span>
         </button>
+      ))}
+          </div>
+        </div>
       ))}
     </div>
   );

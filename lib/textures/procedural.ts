@@ -177,7 +177,73 @@ function noise() {
   });
 }
 
+/** 2×2 twill carbon-fibre weave: dark tows with a soft sheen across each one. */
+function carbon() {
+  const tows = 16; // tows across the texture (even → tiles)
+  return drawPixels((u, v) => {
+    const x = u * tows;
+    const y = v * tows;
+    const cx = Math.floor(x);
+    const cy = Math.floor(y);
+    // Twill: the weave direction flips in a diagonal 2-step pattern.
+    const horizontal = (((cx + cy) % 4) + 4) % 4 < 2;
+    const along = horizontal ? y - cy : x - cx; // across the tow
+    const sheen = Math.sin(along * Math.PI); // bright in the middle of a tow
+    const base = horizontal ? 46 : 30;
+    const k = base + sheen * (horizontal ? 60 : 36);
+    return [Math.round(k), Math.round(k * 1.02), Math.round(k * 1.08)];
+  });
+}
+
+/** Sci-fi hull plating: grey panels of different sizes, dark seams, rivets. */
+function techPanel() {
+  const { canvas, ctx } = createCanvas();
+  const rand = mulberry32(42);
+  ctx.fillStyle = "#1c1f24";
+  ctx.fillRect(0, 0, SIZE, SIZE);
+  const cell = SIZE / 8;
+  const seam = 3;
+  const used = new Set<string>();
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      if (used.has(`${x},${y}`)) continue;
+      // Merge into bigger panels where there is room (stay inside the tile so it wraps).
+      let w = rand() < 0.4 && x < 7 && !used.has(`${x + 1},${y}`) ? 2 : 1;
+      const h = rand() < 0.3 && y < 7 ? 2 : 1;
+      for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+        if (used.has(`${x + i},${y + j}`)) w = 1;
+      }
+      for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) used.add(`${x + i},${y + j}`);
+      const shade = 0.75 + rand() * 0.3;
+      const g = Math.round(150 * shade);
+      ctx.fillStyle = `rgb(${g} ${g + 4} ${g + 10})`;
+      const px = x * cell + seam / 2;
+      const py = y * cell + seam / 2;
+      const pw = w * cell - seam;
+      const ph = h * cell - seam;
+      ctx.fillRect(px, py, pw, ph);
+      // Bevel: light top-left edge, dark bottom-right edge.
+      ctx.fillStyle = "rgba(255,255,255,0.18)";
+      ctx.fillRect(px, py, pw, 2);
+      ctx.fillRect(px, py, 2, ph);
+      ctx.fillStyle = "rgba(0,0,0,0.3)";
+      ctx.fillRect(px, py + ph - 2, pw, 2);
+      ctx.fillRect(px + pw - 2, py, 2, ph);
+      // Rivets in the corners.
+      ctx.fillStyle = "rgba(40,44,50,0.9)";
+      for (const [rx, ry] of [[6, 6], [pw - 6, 6], [6, ph - 6], [pw - 6, ph - 6]]) {
+        ctx.beginPath();
+        ctx.arc(px + rx, py + ry, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  return canvas;
+}
+
 const GENERATORS: Record<string, () => HTMLCanvasElement> = {
+  "builtin:carbon": carbon,
+  "builtin:techpanel": techPanel,
   "builtin:checker": checker,
   "builtin:uvgrid": uvGrid,
   "builtin:bricks": bricks,

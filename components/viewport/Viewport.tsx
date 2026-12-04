@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, type RefObject } from "react";
-import { Canvas, useThree, type RootState } from "@react-three/fiber";
+import { useEffect, useMemo, useRef, type RefObject } from "react";
+import { Canvas, useFrame, useThree, type RootState } from "@react-three/fiber";
 import { registerThree } from "@/lib/render/exporter";
+import { BloomRenderer } from "@/lib/render/bloom";
 import {
   Environment,
   GizmoHelper,
@@ -11,7 +12,7 @@ import {
   Lightformer,
   OrbitControls,
 } from "@react-three/drei";
-import { DoubleSide, MOUSE } from "three";
+import { DoubleSide, MOUSE, Vector2 } from "three";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
 import { useSelectionStore } from "@/store/selectionStore";
@@ -57,6 +58,29 @@ function World() {
   );
 }
 
+/**
+ * Bloom post-processing. Mounted only while bloom is on: its priority-1
+ * useFrame takes over rendering from R3F, so with bloom off nothing changes.
+ */
+function BloomPass() {
+  const gl = useThree((s) => s.gl);
+  const bloom = useMemo(() => new BloomRenderer(gl), [gl]);
+  const buf = useMemo(() => new Vector2(), []);
+  const invalidate = useThree((s) => s.invalidate);
+  const settings = useSceneStore((s) => s.world.bloom);
+
+  useEffect(() => () => bloom.dispose(), [bloom]);
+  useEffect(() => invalidate(), [settings, invalidate]);
+
+  useFrame(({ scene, camera }) => {
+    const s = useSceneStore.getState().world.bloom;
+    if (!s) return;
+    gl.getDrawingBufferSize(buf);
+    bloom.render(scene, camera, buf.x, buf.y, s);
+  }, 1);
+  return null;
+}
+
 /** Gives the exporter (Render menu) access to the renderer, scene and camera. */
 function RenderBridge() {
   const get = useThree((s) => s.get);
@@ -93,6 +117,7 @@ export default function Viewport() {
   const showGrid = useEditorStore((s) => s.showGrid);
   const showGizmo = useEditorStore((s) => s.showGizmo);
   const lookThrough = useEditorStore((s) => s.lookThrough);
+  const bloomOn = useSceneStore((s) => !!s.world.bloom?.enabled);
   const three = useRef<(() => RootState) | null>(null);
 
   return (
@@ -119,6 +144,7 @@ export default function Viewport() {
         <Weather />
         <Wind />
         <ShadowCatcher />
+        {bloomOn && <BloomPass />}
 
         {showGrid && (
           <Grid
@@ -148,7 +174,8 @@ export default function Viewport() {
         />
 
         {showGizmo && (
-          <GizmoHelper alignment="top-right" margin={[64, 64]}>
+          // With bloom on, BloomPass draws the scene (priority 1); the gizmo then only overlays (priority 2).
+          <GizmoHelper key={bloomOn ? "fx" : "plain"} alignment="top-right" margin={[64, 64]} renderPriority={bloomOn ? 2 : 1}>
             <GizmoViewport axisColors={["#ff3653", "#8adb00", "#2c8fff"]} labelColor="white" />
           </GizmoHelper>
         )}

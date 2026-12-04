@@ -292,6 +292,17 @@ export interface PhysicsWorldSettings {
   ground: boolean;
 }
 
+/** Glow around bright pixels (neon, emissive, lamps). */
+export interface BloomSettings {
+  enabled: boolean;
+  /** How strong the glow is. */
+  strength: number;
+  /** How far the glow spreads (0..1). */
+  radius: number;
+  /** Brightness a pixel needs before it glows (lower = more things glow). */
+  threshold: number;
+}
+
 /** Scene-wide environment: background, ambient light, reflections and fog. */
 export interface WorldSettings {
   backgroundColor: string;
@@ -305,4 +316,5 @@ export interface WorldSettings {
   activeCamera?: string | null;
   weather?: WeatherSettings;
   physics?: PhysicsWorldSettings;
+  bloom?: BloomSettings;
 }

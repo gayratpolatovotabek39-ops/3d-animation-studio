@@ -9,6 +9,8 @@ export const BUILTIN_TEXTURES: TextureAsset[] = [
   { id: "builtin:bricks", name: "Bricks", kind: "builtin" },
   { id: "builtin:wood", name: "Wood", kind: "builtin" },
   { id: "builtin:noise", name: "Noise", kind: "builtin" },
+  { id: "builtin:carbon", name: "Carbon Fiber", kind: "builtin" },
+  { id: "builtin:techpanel", name: "Tech Panel", kind: "builtin" },
   ...PBR_TEXTURES,
 ];
 
