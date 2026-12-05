@@ -6,6 +6,12 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev"],
       "port": 3000
+    },
+    {
+      "name": "chizma",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["--yes", "http-server", ".chizma_pub", "-p", "8765", "-c-1", "-s"],
+      "port": 8765
     }
   ]
 }

@@ -1,0 +1,98 @@
+"""Chizma Sahna — avtomatik tutun sinovi.
+Ishga tushirish:  cd <sayt papkasi> && python3 -m http.server 8765 &  python3 tests/smoke.py
+Tekshiradi: sahifa xatosiz yuklanadi, asosiy obyektlar bor, palitra tugmalari, papkaga ko'chirish,
+bulutga saqlash (soxta db bilan) va bulutdan qayta tiklash."""
+import sys, json, time
+from playwright.sync_api import sync_playwright
+
+import os, re
+URL = "http://localhost:8765/index.html"
+# CDN yopiq bo'lsa: three@0.128 ni npm'dan olingan nusxadan beramiz (THREE_DIR = .../package)
+THREE_DIR = os.environ.get("THREE_DIR", "/home/claude/vendor/r160/package")
+def route_cdn(ctx):
+    def h(route):
+        u = route.request.url
+        m = re.search(r"three@[0-9.]+/(build/[^?]+|examples/[^?]+)", u)
+        f = THREE_DIR + "/" + m.group(1) if m else None
+        if f and os.path.exists(f): route.fulfill(path=f, content_type="text/javascript")
+        else: route.abort()
+    ctx.route(re.compile(r"https://(cdnjs\.cloudflare\.com|cdn\.jsdelivr\.net)/.*"), h)
+    ctx.route(re.compile(r"https://fonts\.(googleapis|gstatic)\.com/.*"), lambda r: r.abort())
+FAKE_CLAUDE = r"""
+(() => {
+  const store = window.__fakeStore = JSON.parse(sessionStorage.getItem("__fake") || "{}");
+  const save = () => sessionStorage.setItem("__fake", JSON.stringify(store));
+  const snap = (id, d) => ({ id, exists: d !== undefined, data: () => d, metadata: { fromCache: false, hasPendingWrites: false } });
+  const docRef = path => ({ id: path.split("/").pop(), path,
+    get: async () => snap(path.split("/").pop(), store[path]),
+    set: async d => { store[path] = JSON.parse(JSON.stringify(d)); save(); },
+    delete: async () => { delete store[path]; save(); } });
+  const colRef = path => { const q = { filters: [] };
+    const api = { path, doc: id => docRef(path + "/" + id),
+      where: (f, op, v) => { q.filters.push([f, op, v]); return api; }, limit: () => api,
+      get: async () => { const docs = Object.keys(store).filter(k => k.startsWith(path + "/") && k.split("/").length === path.split("/").length + 1)
+          .filter(k => q.filters.every(([f, op, v]) => store[k][f] !== undefined && store[k][f] >= v)).map(k => snap(k.split("/").pop(), store[k]));
+        q.filters = []; return { docs, size: docs.length, empty: !docs.length }; } };
+    return api; };
+  const db = { doc: docRef, collection: colRef };
+  const user = { id: async () => "testuser" };
+  const downloads = { save: async ({ filename, data }) => { window.__lastDl = { filename, size: data && data.size }; } };
+  window.claude = { use: async n => n === "db" ? db : n === "user" ? user : n === "downloads" ? downloads : null };
+})();
+"""
+
+def main():
+    fails = []
+    def check(name, ok, extra=""):
+        print(("✅ " if ok else "❌ ") + name + (" — " + str(extra) if extra else ""))
+        if not ok: fails.append(name)
+    with sync_playwright() as p:
+        b = p.chromium.launch(args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
+        ctx = b.new_context(viewport={"width": 1400, "height": 900})
+        ctx.add_init_script(FAKE_CLAUDE); route_cdn(ctx)
+        pg = ctx.new_page(); errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.goto(URL, timeout=120000)
+        pg.wait_for_function("document.querySelectorAll('#palette button').length > 20", timeout=180000)
+        time.sleep(3)
+        check("Sahifa JS xatosiz yuklandi", not errs, errs[:3])
+        n = pg.evaluate("document.querySelectorAll('#palette button[data-kind]').length")
+        check("Palitra tugmalari belgilandi", n > 20, n)
+        check("Bulut belgisi ko'rinadi", pg.evaluate("!!document.getElementById('cloudBadge')"))
+        # papkaga ko'chirish: birinchi tugmani yangi papkaga
+        pg.on("dialog", lambda d: d.accept("Sinov papka"))
+        kind = pg.evaluate("document.querySelector('#palette button[data-kind]').dataset.kind")
+        pg.evaluate("document.getElementById('pmvNew').click()")
+        fid = pg.evaluate("document.querySelector('details.cfold[data-user]').id")
+        pg.evaluate(f"""(() => {{ const b = document.querySelector('button[data-kind="{kind}"]');
+            b.dispatchEvent(new MouseEvent('contextmenu', {{bubbles: true, clientX: 300, clientY: 300}}));
+            const it = [...document.querySelectorAll('.pmvMenu .pmvIt')].find(x => x.textContent.includes('Sinov papka')); it.click(); }})()""")
+        inside = pg.evaluate(f"!!document.querySelector('#{fid} button[data-kind=\"{kind}\"]')")
+        check("Model yangi papkaga ko'chdi", inside, kind)
+        # bulutga yozilishini kutamiz
+        pg.wait_for_function("Object.keys(window.__fakeStore).some(k => k.includes('chizma_palmove_v1__m'))", timeout=15000)
+        check("Bulutga yozildi", True)
+        pg.evaluate("localStorage.setItem('chizma_test_big', 'x'.repeat(200000))")
+        pg.wait_for_function("window.__fakeStore['data/users/testuser/chizma_test_big__m']", timeout=15000)
+        nch = pg.evaluate("Object.keys(window.__fakeStore).filter(k => k.includes('chizma_test_big__c')).length")
+        check("Katta qiymat bo'laklarga bo'lindi", nch == 3, nch)
+        # yangi brauzer (bo'sh localStorage), o'sha bulut: ko'chirish tiklanishi kerak
+        store = pg.evaluate("JSON.stringify(window.__fakeStore)")
+        ctx2 = b.new_context(viewport={"width": 1400, "height": 900})
+        ctx2.add_init_script("sessionStorage.setItem('__fake', " + json.dumps(store) + ");" + FAKE_CLAUDE); route_cdn(ctx2)
+        p2 = ctx2.new_page(); errs2 = []; p2.on("pageerror", lambda e: errs2.append(str(e)))
+        p2.goto(URL, timeout=120000)
+        p2.wait_for_function("document.getElementById('cloudBadge') && /yangi/.test(cloudBadge.textContent)", timeout=180000)
+        check("Boshqa brauzerda bulutdan yangi ma'lumot keldi", True)
+        p2.reload(); p2.wait_for_function("document.querySelectorAll('#palette button[data-kind]').length > 20", timeout=180000); time.sleep(2)
+        ok = p2.evaluate(f"!!document.querySelector('details.cfold[data-user] button[data-kind=\"{kind}\"]')")
+        check("Qayta yuklangach papka va model joyida", ok)
+        check("Katta qiymat to'liq tiklandi", p2.evaluate("(localStorage.getItem('chizma_test_big')||'').length") == 200000)
+        check("Ikkinchi brauzerda JS xatosi yo'q", not errs2, errs2[:3])
+        pg.screenshot(path="/tmp/smoke.png")
+        b.close()
+    print("\nNATIJA:", "hammasi o'tdi" if not fails else f"{len(fails)} ta xato")
+    sys.exit(1 if fails else 0)
+
+if __name__ == "__main__":
+    main()

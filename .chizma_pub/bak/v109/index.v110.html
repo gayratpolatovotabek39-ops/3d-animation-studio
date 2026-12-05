@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chizma Sahna</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Patrick+Hand&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/main.css?v=v4">
+<link rel="stylesheet" href="css/blender.css?v=v1">
+<style>.rdrow.on,.rprow.on{background:rgba(47,99,201,.1);border-radius:6px}.rprow{border-top:1px solid rgba(0,0,0,.08);padding:4px 0}.rpname{width:9em}.rpwho label{font-size:12px}</style>
+</head>
+<body>
+<div id="app">
+  <div id="stageWrap">
+    <div id="toolbar">
+      <span class="tl">Format</span>
+      <div class="seg" role="group" aria-label="Video formati">
+        <button id="asp169" aria-pressed="true">16:9 keng</button>
+        <button id="asp916" aria-pressed="false">9:16 Shorts</button>
+      </div>
+      <span class="tl">Ko'rinish</span>
+      <div class="seg" role="group" aria-label="Kamera ko'rinishi" id="viewSeg">
+        <button data-view="free" aria-pressed="true" title="Oddiy rejissyor kamerasi">Rejissyor</button>
+        <button data-view="1" aria-pressed="false" title="Personaj ko'zi bilan">1-shaxs</button>
+        <button data-view="2" aria-pressed="false" title="Personajning yuziga qarab">2-shaxs</button>
+        <button data-view="3" aria-pressed="false" title="Personaj orqasidan">3-shaxs</button>
+      </div>
+      <div class="seg" role="group" aria-label="Operator"><button id="opBtn" aria-pressed="false" title="Kamerani o'zingiz qo'lda boshqarasiz, xuddi operator kabi">🎥 Operator</button></div>
+      <span class="tl">Uslub</span>
+      <div class="seg" role="group" aria-label="Personajlar uslubi" id="styleSeg">
+        <button data-st="real" aria-pressed="false" title="Mixamo'ning teksturali realistik personajlari">Realistik</button>
+        <button data-st="quat" aria-pressed="false" title="Quaternius'ning professional low-poly personajlari">Low-poly</button>
+        <button data-st="low" aria-pressed="true" title="Oddiy kiyimli personajlar (yengil)">Oddiy</button>
+        <button data-st="sketch" aria-pressed="false" title="Oldingi chizma uslubi">Chizma</button>
+      </div>
+      <span class="grow"></span>
+      <div class="seg" role="group" aria-label="Tez boshqaruv" id="quickSeg">
+        <button id="qPlay" title="Ssenariyni boshidan o'ynatish">▶</button>
+        <button id="qStop" title="To'xtatish">■</button>
+        <button id="qRec" title="Ssenariyni videoga yozish" style="color:var(--red)">⏺</button>
+      </div>
+      <button id="blBtn" aria-pressed="false" title="Blender kabi panel: Outliner, Xususiyatlar va Timeline (keyframe animatsiya)">🎞 Timeline</button>
+      <button id="fsBtn" title="Sahnani butun ekranga yoyish (F11 kabi). Chiqish: Esc">⛶ Katta ekran</button>
+      <label for="showLabels"><input type="checkbox" id="showLabels" checked> Nomlarni ko'rsatish</label>
+      <div id="wxRow" role="group" aria-label="Ob-havo">
+        <span id="mrBar" aria-label="Harakatni yozish">
+          <button id="mrRec" title="Personaj harakatini yozib olish / to'xtatish (Ctrl+Q; boshqarish rejimida R ham)">⏺ Harakatni yozish <kbd>Ctrl+Q</kbd></button>
+          <button id="mrPlay" title="Yozilgan harakatni takrorlash (boshqarish rejimida T)">▶ Takrorla</button>
+          <span id="mrInfo"></span>
+        </span>
+        <span class="tl">Ob-havo</span>
+        <button data-wx="clear" aria-pressed="true"><i>○</i>Ochiq</button>
+        <button data-wx="sunny" aria-pressed="false"><i>☀</i>Quyoshli</button>
+        <button data-wx="cloudy" aria-pressed="false"><i>☁</i>Bulutli</button>
+        <button data-wx="rain" aria-pressed="false"><i>☂</i>Yomg'ir</button>
+        <button data-wx="snow" aria-pressed="false"><i>❄</i>Qor</button>
+        <button data-wx="rainbow" aria-pressed="false"><i>◠</i>Kamalak</button>
+        <button data-wx="windy" aria-pressed="false"><i>≋</i>Shamol</button>
+        <button data-wx="tornado" aria-pressed="false"><i>🌀</i>Tornado</button>
+        <button data-wx="fog" aria-pressed="false"><i>▒</i>Tuman</button>
+      </div>
+    </div>
+    <div id="blMid">
+    <section id="stage" aria-label="3D sahna">
+      <div id="frame">
+        <canvas id="c"></canvas>
+        <div id="labels"></div>
+        <div id="rec-badge">Yozilmoqda</div>
+        <div id="msMouse" class="seg" role="group" aria-label="Sichqonchaning chap tugmasi" title="Belgilash: chap tugma bilan to'rtburchak chizib belgilaysiz; kamerani o'rta tugma yoki Alt+chap bilan aylantirasiz, o'ng tugma bilan surasiz. A — hammasi, Alt+A — bekor."><button data-m="sel" aria-pressed="true">⬚ Belgilash</button><button data-m="orbit" aria-pressed="false">⟳ Aylantirish</button></div>
+        <div id="msBadge" hidden></div>
+        <div id="camPip" hidden><span>Kamera</span></div>
+        <div id="dirPip" hidden><span>🎬 Ssenariy kadri</span></div>
+        <button id="fwBtn" class="small" aria-pressed="false" title="Ssenariy ijro bo'layotganda kamerani o'zingiz erkin boshqarasiz; ssenariydagi kadr burchakda ko'rinib turadi">👁 Erkin kuzatish</button>
+        <div id="opHud" hidden><b>🎥 Operator</b><span>Torting yoki strelkalar — qarash · WASD — yurish · E/Q — tepa/past · Shift — tez · G'ildirak yoki +/− — zoom · C — yangi kamera saqlash · Esc — chiqish</span>
+          <label>Harakat <select id="opSmooth" aria-label="Kamera harakati"><option value="hand">Qo'lda (tirik)</option><option value="steady" selected>Steadicam (silliq)</option><option value="crane">Kran (juda silliq)</option></select></label></div>
+        <div id="camPad" hidden>
+          <div class="cpT" id="camPadT">🎮 Kamera</div>
+          <div class="cpG">
+            <span></span><button data-k="KeyW" title="Oldinga (W)">▲</button><span></span>
+            <button data-k="KeyA" title="Chapga suril (A)">◀</button><button data-k="KeyS" title="Orqaga (S)">▼</button><button data-k="KeyD" title="O'ngga suril (D)">▶</button>
+          </div>
+          <div class="cpG">
+            <button data-k="KeyE" title="Tepaga (E)">⤒</button><button data-k="TiltU" title="Yuqoriga qara (↑)">⇡</button><button data-k="ZoomIn" title="Yaqinlashtirish (+)">＋</button>
+            <button data-k="TurnL" title="Chapga buril (←)">⟲</button><button data-k="TiltD" title="Pastga qara (↓)">⇣</button><button data-k="TurnR" title="O'ngga buril (→)">⟳</button>
+            <button data-k="KeyQ" title="Pastga (Q)">⤓</button><button data-k="Fast" title="Tez (Shift) — bosib turing">⚡</button><button data-k="ZoomOut" title="Uzoqlashtirish (−)">－</button>
+          </div>
+          <button id="camPadDone" class="small">✓ Tayyor (Esc)</button>
+        </div>
+        <div id="gameHud" hidden>
+          <div class="hudTop"><b id="hudWho">A</b> <span id="hudMode">3-shaxs</span> · WASD yurish, Shift yugurish, Probel sakrash, J musht, K tepki, E olish/otish, Q qo'yish, B himoya</div>
+          <div class="pad" aria-label="Yurish">
+            <button data-k="w" aria-label="Oldinga">▲</button><button data-k="a" aria-label="Chapga burilish">◀</button><button data-k="s" aria-label="Orqaga">▼</button><button data-k="d" aria-label="O'ngga burilish">▶</button>
+          </div>
+          <div class="acts">
+            <button data-k="shift">Yugur</button><button data-k=" ">Sakra</button><button data-k="j">Musht</button><button data-k="k">Tepki</button><button data-k="e">Ol / ot</button><button data-k="b">Himoya</button>
+          </div>
+        </div>
+      </div>
+    </section>
+    <div id="blSide" aria-label="Blender paneli">
+      <h3>🗂 Outliner <small>sahnadagi hamma narsa</small></h3>
+      <div id="blOut"></div>
+      <h3>🔧 Xususiyatlar <small>torting yoki yozing</small></h3>
+      <div id="blProp"></div>
+    </div>
+    </div>
+    <div id="blTime" aria-label="Timeline">
+      <div id="blBar">
+        <button id="blFirst" title="Boshiga">⏮</button><button id="blPrevK" title="Oldingi kalit">◆◀</button><button id="blPlay" title="O'ynatish / to'xtatish (Probel)" aria-pressed="false">▶</button><button id="blNextK" title="Keyingi kalit">▶◆</button><button id="blLast" title="Oxiriga">⏭</button>
+        <label title="Joriy kadr"><input type="number" id="blFrameIn" min="0" aria-label="Joriy kadr"></label>
+        <button id="blKey" class="kd" title="Tanlangan obyektga shu kadrda kalit qo'yish (I)">◆ Kalit (I)</button><button id="blUnkey" title="Shu kadrdagi kalitni olib tashlash (Alt+I)">◇</button>
+        <button id="blAuto" aria-pressed="false" title="Avto-kalit: obyektni sursangiz kalit o'zi qo'yiladi">⏺ Avto</button>
+        <select id="blEase" aria-label="Harakat turi"><option value="smooth">Silliq (Bezier)</option><option value="linear">Bir tekis</option><option value="step">Sakrab</option></select>
+        <span class="sp"></span>
+        <label>Boshi <input type="number" id="blStart" min="0"></label><label>Oxiri <input type="number" id="blEnd" min="1"></label>
+        <select id="blFps" aria-label="Kadr tezligi"><option value="24">24 fps</option><option value="25">25 fps</option><option value="30">30 fps</option><option value="60">60 fps</option></select>
+        <b id="blDur" style="color:#9a9a9a;font-weight:400"></b>
+        <label title="Ssenariy (▶ yoki ⏺ video yozish) boshlanganda animatsiya ham boshidan o'ynaydi"><input type="checkbox" id="blWithScript"> Ssenariy bilan</label>
+        <label><input type="checkbox" id="blLoop"> Takror</label>
+        <button id="blClearAll" title="Hamma kalitlarni o'chirish (2 marta bosing)">🗑</button>
+      </div>
+      <canvas id="blRuler" aria-label="Kadrlar chizg'ichi: bosib yoki tortib kadrni tanlang"></canvas>
+      <div id="blHint"></div>
+    </div>
+  </div>
+
+  <aside>
+    <header>
+      <h1>Chizma Sahna</h1>
+      <p>Buyruq yozing, personajlar bajaradi. Personaj va narsalarni sudrab joylang. Bo'sh joyda chap tugmani bosib tortsangiz — Blender kabi to'rtburchak bilan belgilaysiz; kamerani o'rta tugma (yoki Alt+chap) bilan aylantirasiz, o'ng tugma bilan surasiz.</p>
+    </header>
+
+    <section class="block" aria-labelledby="h-cmd">
+      <h2 id="h-cmd">Buyruq <small>o'zbekcha yoki inglizcha</small></h2>
+      <form class="cmdline" id="cmdForm">
+        <label for="cmd" class="vh">Buyruq</label>
+        <input type="text" id="cmd" autocomplete="off" placeholder="masalan: A qutini B ga otsin">
+        <button type="submit" class="primary">Bajarish</button>
+      </form>
+      <div class="msg" id="cmdMsg">Bajarilgan buyruq pastdagi ssenariyga qo'shiladi.</div>
+    </section>
+
+    <section class="block" aria-labelledby="h-chars">
+      <h2 id="h-chars">Personajlar <small>bosing: sahnaga qo'shiladi va tanlanadi</small></h2>
+      <details class="cfold" id="pplFold"><summary>📁 Odamlar</summary><div class="chips" id="chips"></div></details>
+      <details class="cfold" id="monFold"><summary>📁 Maxluqlar <small>(buyruqda <code>maxluq 3</code> yoki <code>M3</code>)</small></summary><div class="chips" id="mchips"></div></details>
+      <details class="cfold" id="momFold"><summary>📁 Momiqlar <small>(P — Paxmoq, R — Rozi, S — Sutcha, T — Bargcha)</small></summary><div class="chips" id="pchips"></div></details>
+      <details class="cfold" id="kubFold"><summary>📁 Kubiklar <small>(15 ta · buyruqda <code>K3</code> yoki ismi: <code>Shum</code>)</small></summary><div class="chips" id="kchips"></div>
+        <div class="row" style="margin-top:4px"><button class="small" id="kubAll">Hammasini sahnaga (rasmdagidek)</button><button class="small" id="kubOff">Hammasini olib tashlash</button></div></details>
+      <div class="row">
+        <button class="small" id="rotL" title="Tanlanganni chapga burish">⟲ Burish</button>
+        <button class="small" id="rotR" title="Tanlanganni o'ngga burish">Burish ⟳</button>
+        <button class="small" id="delBtn" title="Tanlanganni sahnadan olib tashlash">Sahnadan olib tashlash</button>
+        <button class="small" id="resetBtn">Boshlang'ich holat</button>
+      </div>
+    </section>
+
+    <section class="block" aria-labelledby="h-things">
+      <h2 id="h-things">Narsalar <small>qo'shish uchun bosing</small></h2>
+      <div id="palette"></div>
+      <div class="things" id="thingList"></div>
+    </section>
+    <section class="block" aria-labelledby="h-trp">
+      <h2 id="h-trp">⚠ Tuzoqlar <small>aylanuvchi arralar, tikanlar, tebranuvchi to'qmoq va bolta</small></h2>
+      <details class="cfold"><summary>📁 Tuzoq qo'shish</summary><div class="palette" id="trpPal"></div></details>
+      <div class="row"><label class="trk"><input type="checkbox" id="trpAllOn" checked> hammasi ishlasin</label></div>
+      <div class="row" style="flex-wrap:wrap;gap:6px"><label class="trk">🩸 Qon: <select id="hurtBlood"><option value="qon">Qizil qon</option><option value="bola">Bolalar uchun (yashil)</option><option value="yoq">O'chiq</option></select></label><label class="trk"><input type="checkbox" id="hurtBar" checked> ❤ jon chizig'i</label><button class="small" id="hurtClean">🧽 Dog'larni tozalash</button></div>
+      <div class="msg" id="trpMsg">Tuzoq tanlang — sahnaning bo'sh joyiga qo'yiladi. Personaj tig', tikan, olov, elektr yoki portlashga tegsa, jon (❤) kamayadi va qon sachraydi; joni tugasa hushidan ketib, keyin turadi. 👹 Monsterlar ham jarohatlanadi, olovdan yonadi. «⚙» — tuzoqning kattaligi, tezligi va zarari. Q bilan belgilab, Delete bilan o'chirish ham mumkin.</div>
+      <div id="trpList"></div>
+    </section>
+    <section class="block" aria-labelledby="h-mod" id="modBox">
+      <h2 id="h-mod">🛠 Modellash <small>shakllardan o'z modelingizni yasang</small></h2>
+      <details class="cfold" id="modShapeFold"><summary>📁 Shakl qo'shish</summary><div class="palette" id="modShapes"></div></details>
+      <div class="row"><div class="seg" role="group" aria-label="Asbob" id="modTool"><button data-m="translate" aria-pressed="true">✥ Ko'chirish (G)</button><button data-m="rotate" aria-pressed="false">⟳ Burish (R)</button><button data-m="scale" aria-pressed="false">⤢ O'lcham (S)</button></div>
+        <label><input type="checkbox" id="modSnap"> Qadam bilan</label></div>
+      <div id="modSel" hidden>
+        <div class="tl">Tanlangan: <b id="modSelName"></b></div>
+        <div class="modgrid"><span>Joy</span><input id="mpx" type="number" step="0.1" aria-label="X"><input id="mpy" type="number" step="0.1" aria-label="Y"><input id="mpz" type="number" step="0.1" aria-label="Z">
+          <span>Burchak°</span><input id="mrx" type="number" step="15" aria-label="Burchak X"><input id="mry" type="number" step="15" aria-label="Burchak Y"><input id="mrz" type="number" step="15" aria-label="Burchak Z">
+          <span>O'lcham</span><input id="msx" type="number" step="0.1" aria-label="O'lcham X"><input id="msy" type="number" step="0.1" aria-label="O'lcham Y"><input id="msz" type="number" step="0.1" aria-label="O'lcham Z"></div>
+        <div class="row" id="modSegRow"><label>Silliqlik / bo'laklar <input id="modSeg" type="range" min="1" max="64" step="1"></label></div>
+        <div class="row" id="modTopRow"><label>Tepa kengligi <input id="modTop" type="range" min="0" max="2" step="0.05"></label></div>
+        <div class="row" id="modTubeRow"><label>Qalinlik <input id="modTube" type="range" min="0.05" max="0.95" step="0.05"></label></div>
+        <div class="row"><button class="small" id="modDup">⧉ Nusxa (Shift+D)</button><button class="small" id="modMirX">⇋ Ko'zgu nusxa</button><button class="small" id="modDrop">⤓ Yerga tushir</button><button class="small" id="modDel">✕ O'chirish (X)</button></div>
+      </div>
+      <details class="cfold" id="modImgFold"><summary>📁 Rasmdan model</summary><div class="imgmod">
+        <div class="row"><label class="small filebtn">🖼 Rasm tanlash <input type="file" id="imgPick" accept="image/*" hidden></label><img id="imgPrev" alt="Tanlangan rasm" hidden><span class="muted">yoki rasmni shu yerga tashlang / Ctrl+V</span></div>
+        <div class="seg" role="group" aria-label="Rasmdan model rejimi" id="imgMode"><button data-m="hajm" aria-pressed="true">🎈 Hajmli</button><button data-m="ai" aria-pressed="false">🤖 Claude shakllari</button><button data-m="cut" aria-pressed="false">✂ Kesma</button></div>
+        <div class="row"><label>Balandligi, m <input id="imgH" type="number" step="0.1" min="0" max="60" placeholder="avto" style="width:70px"></label><label id="imgAiRow" hidden><input type="checkbox" id="imgRefine" checked> 2-bosqich: solishtirib aniqlashtirish</label></div>
+        <div class="row"><button class="primary small" id="imgGo" disabled>✨ Modelni yasash</button><button class="small" id="imgStop" hidden>■ To'xtatish</button></div>
+        <div class="msg" id="imgMsg">Rasm yuklang. «🎈 Hajmli» — rasmdagidek ko'rinadigan yumaloq 3D model; «🤖 Claude shakllari» — tahrirlanadigan bo'laklardan; «✂ Kesma» — karton figura.</div>
+      </div></details>
+      <details class="cfold" id="modMatFold"><summary>📁 Material</summary>
+      <div class="row"><label>Rang <input type="color" id="modColor" value="#d9663a"></label><label>G'adir-budur <input id="modRough" type="range" min="0" max="1" step="0.05" value="0.6"></label></div>
+      <div class="row"><label>Metall <input id="modMetal" type="range" min="0" max="1" step="0.05" value="0"></label><label>Shaffof <input id="modOpacity" type="range" min="0.1" max="1" step="0.05" value="1"></label></div>
+      <div class="row"><label><input type="checkbox" id="modGlow"> Nur sochadi</label><label><input type="checkbox" id="modFlat"> Qirrali (low-poly)</label></div></details>
+      <div class="row"><button class="small" id="modUndo">↶ Bekor (Ctrl+Z)</button><button class="small" id="modClear">Ish stolini tozalash</button><span class="muted" id="modCount"></span></div>
+      <details class="cfold" id="modSaveFold"><summary>📁 Saqlash va eksport</summary>
+      <div class="row"><input id="modName" placeholder="Model nomi, masalan: robot" aria-label="Model nomi"><button class="primary small" id="modSave">💾 Model sifatida saqlash</button></div>
+      <div class="row"><button class="small" id="modExport">⬇ GLB (Blender uchun)</button><label class="small">⬆ GLB ochish <input type="file" id="modImport" accept=".glb,.gltf" hidden></label></div></details>
+      <div class="msg" id="modMsg">Shakl qo'shing, sahnada bosib tanlang va strelkalar bilan joylang. Bir nechta shakldan model yig'ib saqlasangiz, u «Narsalar»ga qo'shiladi va fizikali bo'ladi.</div>
+      <details class="cfold" id="modLibFold"><summary>📁 Mening modellarim</summary><div id="modLib"></div></details>
+    </section>
+
+    <section class="block" aria-labelledby="h-env">
+      <h2 id="h-env">Atrof-muhit <small>Poly Haven'ning haqiqiy modellari</small></h2>
+      <div class="sub">Tayyor joylar</div>
+      <div class="row" id="placeRow"></div>
+      <div class="tl" style="margin-top:6px">Katta shahar (sizning Blender modelingiz):</div>
+      <div class="row" id="placeRowWorld"></div>
+      <div id="crsBox" hidden style="border:1.5px solid var(--ink);border-radius:10px;padding:6px 8px;margin:6px 0;background:rgba(255,190,40,.08)">
+        <div class="row"><b>🚧 To'siq sinovi</b>
+          <select id="crsTrap" aria-label="Tuzoq"><option value="bollard">Ulkan ustunlar</option><option value="log">Yog'och to'sin</option><option value="press">Gidravlik press</option><option value="hammer">Tebranuvchi bolg'a</option><option value="pipe">Past quvur</option></select>
+          <select id="crsSet" aria-label="Mashinalar"><option value="mix">Aralash mashinalar</option><option value="bus">Maktab avtobuslari</option><option value="kub">Yuzli kub-mashinalar</option><option value="help">Tez yordam, politsiya, o't o'chirish</option></select>
+          <label class="muted">Soni <input type="number" id="crsN" value="4" min="1" max="12" style="width:46px"></label></div>
+        <div class="row"><button class="primary small" id="crsGo">▶ Boshlash</button><button class="rec small" id="crsRec">⏺ Yozib olish (9:16)</button><button class="small" id="crsStop">■ To'xtatish</button>
+          <span class="muted">Kamera:</span><select id="crsCam" aria-label="Kamera"><option value="auto">🎬 Avto (kadrlar almashadi)</option><option value="front">Tuzoq oldidan</option><option value="side">Yonidan</option><option value="top">Tepadan</option><option value="free">Erkin (o'zim)</option></select></div>
+      </div>
+      <div class="row" id="stuRow" hidden><span class="muted">Fon rangi:</span><span id="stuSw"></span><label class="muted" title="O'zingiz rang tanlang">🎨 <input type="color" id="stuCol" value="#4a8048" style="width:34px;height:24px;padding:0;border:none;background:none;vertical-align:middle"></label><label class="muted"><input type="checkbox" id="stuSpot" checked> Markaziy yorug'lik</label></div>
+      <div class="row" id="mcTimeRow" hidden><span class="muted">Vaqt:</span><button class="small" data-t="oltin" aria-pressed="true">🌅 Oltin soat</button><button class="small" data-t="kun" aria-pressed="false">☀️ Kun</button><button class="small" data-t="tun" aria-pressed="false">🌙 Tun</button></div>
+      <div class="sub">Yer</div>
+      <div class="row" id="groundRow"></div>
+      <div class="sub">O'simliklar <small>tanlangan narsa atrofiga yoki ko'rinayotgan joyga</small></div>
+      <div class="row" id="decorRow"></div>
+      <div class="msg" id="envMsg">Daraxtlar (chinor, archa, saksovul), kunda, g'o'la, qoya va buta «Narsalar» ro'yxatida ham bor: personajlar ularni sindiradi va otadi.</div>
+    </section>
+
+    <section class="block" aria-labelledby="h-script">
+      <h2 id="h-script">Ssenariy <small>har qator navbat bilan bajariladi</small></h2>
+      <label for="script" class="vh">Ssenariy</label>
+      <textarea id="script" spellcheck="false"></textarea>
+      <div class="errors" id="errors"></div>
+      <label class="aiall"><input type="checkbox" id="aiAll" checked> Har bir qatorni Claude tushunsin <small>(erkin gap, murakkab ssenariy uchun)</small></label>
+      <div class="ai" id="aiInfo"></div>
+      <div class="row"><button id="fightPreset" class="small">🎬 Tayyor sahna: J va Mutant jangi (30 s, shaharda)</button></div>
+      <div class="fightbox">
+        <div class="row"><b>🥊 Jang rejimi</b> <select id="fgA" aria-label="1-jangchi"></select><span>⚔</span><select id="fgB" aria-label="2-jangchi"></select>
+          <input type="number" id="fgSec" value="30" min="5" max="600" style="width:60px" aria-label="Jang davomiyligi"><span>soniya</span></div>
+        <div class="row"><select id="fgCam" aria-label="Kamera"><option value="auto">🎬 Avto-operator: zarbada yaqin, uchganda uzoq, kadrlar o'zi almashadi</option><option value="plan">🎥 Asosiy plan: ikkala jangchi doim kadrda</option><option value="none">Kamera o'zgarmasin</option></select>
+          <label><input type="checkbox" id="fgNon" checked> Tinimsiz</label><label title="Kadrni to'smasliklari uchun"><input type="checkbox" id="fgSolo" checked> Boshqalarni sahnadan olish</label><label><input type="checkbox" id="fgDraw"> Durang</label></div>
+        <div class="row"><button class="primary small" id="fgGo">▶ Jangni boshlash</button><button class="rec small" id="fgRec">⏺ Jangni videoga yozish</button></div>
+      </div>
+      <div class="row">
+        <button class="primary" id="playBtn">▶ Boshidan o'ynatish</button>
+        <button id="stopBtn">■ To'xtatish</button>
+        <button id="clearBtn">Tozalash</button>
+      </div>
+    </section>
+
+    <section class="block" aria-labelledby="h-ter">
+      <h2 id="h-ter">🏔 Yer shakli <small>tepalik, tog' va chuqurlik yasang</small></h2>
+      <div class="row"><button class="primary" id="terOn">🏔 Yer shaklini o'zgartirish</button><button class="small" id="terReset">↺ Yerni tekislash</button></div>
+      <div id="terTools" hidden>
+        <div class="seg" role="group" aria-label="Cho'tka" id="terMode"><button data-m="up" aria-pressed="true">⬆ Ko'tarish</button><button data-m="down" aria-pressed="false">⬇ Chuqurlash</button><button data-m="smooth" aria-pressed="false">〰 Silliqlash</button><button data-m="flat" aria-pressed="false">▬ Tenglash</button></div>
+        <div class="row"><label>Cho'tka kattaligi <input type="range" id="terR" min="1" max="10" step="0.5" value="3"> <span id="terRv"></span></label>
+          <label>Kuchi <input type="range" id="terK" min="0.2" max="3" step="0.1" value="1"> <span id="terKv"></span></label></div>
+      </div>
+      <div class="msg" id="terMsg">Tugmani bosing, keyin yer ustida chap tugmani bosib turib yuring. «Ko'tarish» — tepalik, «Chuqurlash» — chuqur yoki ariq, «Silliqlash» — keskin joylarni yumshatadi, «Tenglash» — bosilgan joy balandligida tekis maydon.</div>
+    </section>
+    <section class="block" aria-labelledby="h-road">
+      <h2 id="h-road">🛣 Yo'l chizish <small>Blender egri chizig'i kabi: nuqta qo'ying, sudrang</small></h2>
+      <div class="row"><button class="primary" id="rdNew">➕ Yangi yo'l chizish</button>
+        <label>Turi <select id="rdType"></select></label>
+        <label>Eni <input type="range" id="rdW" min="2" max="14" step="0.5" value="5"> <span id="rdWv">5.0 m</span></label></div>
+      <div class="row"><label class="trk"><input type="checkbox" id="rdWalk"> Ikki chetida trotuar</label><label class="trk"><input type="checkbox" id="rdClosed"> Yopiq halqa</label></div>
+      <div class="msg" id="rdMsg">«Yangi yo'l» ni bosing, keyin sahnada yerga ketma-ket bosing. Nuqtalar orasida yo'l silliq egilib o'tadi.</div>
+      <div id="rdList"></div>
+      <div class="row"><label>Kim <select id="rdWalkWho"></select></label><label>qaysi <select id="rdWalkRoad"></select></label><label class="trk"><input type="checkbox" id="rdRun"> yugurib</label><button id="rdGo">🚶 Yo'l bo'ylab yursin</button></div>
+    </section>
+    <section class="block" aria-labelledby="h-plant">
+      <h2 id="h-plant">🌳 O'simlik chizish <small>yo'l kabi: chiziq bo'ylab qator yoki maydonni to'ldirish</small></h2>
+      <div class="row"><button class="primary" id="plNew">➕ Yangi ekish</button>
+        <label>Model <select id="plKind"></select></label>
+        <label>Usul <select id="plMode"><option value="qator">Chiziq bo'ylab qator</option><option value="maydon">Maydonni to'ldirish</option><option value="moyqalam">🖌 Moyqalam (bittalab)</option></select></label></div>
+      <div class="row" id="plSideRow"><label>Qayerga <select id="plSide"><option value="ikki">Ikki chetiga</option><option value="chap">Chap chetiga</option><option value="ong">O'ng chetiga</option><option value="markaz">Chiziqning o'ziga</option></select></label>
+        <label>Chetdan <input type="range" id="plOff" min="0" max="12" step="0.5" value="4"> <span id="plOffV"></span></label></div>
+      <div class="row"><label>Oraliq <input type="range" id="plGap" min="0.1" max="15" step="0.1" value="5"> <span id="plGapV"></span></label>
+        <label>Kattalik <input type="range" id="plSize" min="0.3" max="3" step="0.1" value="1"> <span id="plSizeV"></span></label></div>
+      <div class="msg" id="plMsg">Masalan, yo'l bo'ylab daraxtlar: «Yangi ekish» → yo'l yonidan nuqtalar qo'ying. Maysazor uchun «Maydonni to'ldirish»ni tanlab, chegarasini chizing (maysa uchun oraliq 0.5–1 m).</div>
+      <div id="plList"></div>
+    </section>
+    <section class="block" aria-labelledby="h-traj">
+      <h2 id="h-traj">🧭 Traektoriya <small>personaj yuradigan yo'lni chizing</small></h2>
+      <div class="row"><button class="primary" id="trNew">➕ Yangi traektoriya</button>
+        <label>Kim <select id="trWho"></select></label><label class="trk"><input type="checkbox" id="trRun"> yugurib</label>
+        <button id="trAll">▶ Hammasi birga</button><label class="trk"><input type="checkbox" id="trShow" checked> chiziqlarni ko'rsat</label></div>
+      <div class="msg" id="trMsg">Personajni tanlang, «Yangi traektoriya»ni bosing va yerga ketma-ket nuqta qo'ying. Har personajga alohida traektoriya chizib, «Hammasi birga» bilan birga yurgizing. Chiziqlar videoga tushmaydi. Ssenariyda: «A 1-traektoriya bo'ylab yursin».</div>
+      <div id="trList"></div>
+    </section>
+    <section class="block" aria-labelledby="h-kn">
+      <h2 id="h-kn">🔧 Konstruktor <small>bloklardan mashina yig'ing va fizikada boshqaring</small></h2>
+      <div class="row"><button class="primary" id="knBuild">🔧 Yasashni boshlash</button><button id="knTest" disabled>▶ Sinash</button><button id="knRespawn" hidden title="Ag'darilib qolsa — boshidan qo'yadi">↺ Qayta qo'yish</button><label class="trk"><input type="checkbox" id="knFollow" checked> kamera ergashsin</label></div>
+      <div id="knTools" hidden>
+        <details class="cfold"><summary>📁 Qismlar</summary><div class="palette" id="knPal" role="group" aria-label="Qism turi"></div>
+          <div class="row"><label>Sharnir tugmasi <select id="knJointKey"></select></label><label>Raketa tugmasi <select id="knRocketKey"></select></label></div></details>
+        <div class="row"><span class="muted" id="knInfo"></span><button class="small" id="knClear">🗑 Yangi mashina</button></div>
+        <div class="row"><input id="knName" placeholder="Mashina nomi, masalan: tank" aria-label="Mashina nomi"><button class="small primary" id="knSaveBtn">💾 Saqlash</button></div>
+      </div>
+      <div class="msg" id="knMsg">«Yasashni boshlash»ni bosing: sahnada sariq yadro paydo bo'ladi. Unga bloklar, g'ildiraklar, sharnir, raketa va ballon ulab mashina yig'asiz, keyin ▶ Sinash bilan haydaysiz.</div>
+      <details class="cfold"><summary>📁 Saqlangan mashinalar</summary><div id="knLib"></div></details>
+    </section>
+    <section class="block" aria-labelledby="h-rp">
+      <h2 id="h-rp">🎬 Harakatni yozish <small>o'zingiz boshqarasiz — keyin aynan takrorlanadi</small></h2>
+      <div class="row"><button class="primary" id="rpRec">⏺ Yozishni boshlash</button>
+        <label class="trk"><input type="checkbox" id="rpLayer" checked> «ustiga» belgilangan yozuvlar bir vaqtda o'ynasin</label>
+        <label class="filebtn"><input type="file" id="rpImport" accept=".json,application/json" multiple> ⬆ Fayldan</label></div>
+      <div class="msg" id="rpMsg"><b>Tez usul:</b> 1/2/3-shaxs rejimida tepa paneldagi «⏺ Harakatni yozish» (Ctrl+Q, boshqarish rejimida R) → boshqaring → yana Ctrl+Q → «▶ Takrorla» (T). Bu yerdan ham: ⏺ ni bosing → personaj 3-shaxsda boshqariladi (WASD, Shift — yugurish, Space — sakrash, J/K — zarba). ■ bilan to'xtating. Keyin ▶ bilan xuddi o'sha harakat takrorlanadi; boshqa personajga ham berish mumkin. Bir personajni yozib, keyin uni o'ynatib turib ikkinchisini yozsangiz — ikkalasi birga harakat qiladi.</div>
+      <div class="row" id="rpPlayBar" hidden><button id="rpStop">■ Ijroni to'xtatish</button><input type="range" id="rpScrub" min="0" max="1" step="0.001" value="0" style="flex:1"><span id="rpTime"></span>
+        <label>Tezlik <select id="rpSpeed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label>
+        <label class="trk"><input type="checkbox" id="rpLoop"> aylanma</label></div>
+            <div id="rpList"></div>
+    </section>
+    <section class="block" aria-labelledby="h-vid">
+      <h2 id="h-vid">Harakat o'rgatish <small>videodan yoki Mixamo FBX faylidan — personajlar takrorlaydi</small></h2>
+      <div class="row">
+        <label class="filebtn"><input type="file" id="vidFile" accept="video/*"> Video tanlash</label>
+        <button class="primary" id="vidAnalyze" disabled>Harakatlarni o'qish</button>
+        <label class="filebtn" title="Mixamo.com'dan yuklangan harakat fayli (FBX yoki GLB). Bir nechtasini birdan tanlash yoki sahnaga sudrab tashlash mumkin"><input type="file" id="fbxFile" accept=".fbx,.glb,.gltf" multiple> 📥 Mixamo harakat (FBX)</label>
+        <label>Aniqlik <select id="vidFps" aria-label="Sekundiga nechta kadr o'qilsin"><option value="10">tez</option><option value="15" selected>o'rta</option><option value="25">yuqori</option></select></label>
+      </div>
+      <div id="vidBox" hidden><video id="vidSrc" muted playsinline controls></video><canvas id="vidOver"></canvas></div>
+      <progress id="vidProg" max="1" value="0" hidden></progress>
+      <div class="msg" id="vidMsg">Kamera bir joyda turgan, odamlar butun bo'yi bilan ko'ringan video eng yaxshi natija beradi. Video kompyuteringizdan chiqmaydi.</div>
+      <label class="trk"><input type="checkbox" id="clipCam" checked> Ijroda kamera personajlarga qarasin</label>
+      <div id="clipList"></div>
+    </section>
+
+    <section class="block" aria-labelledby="h-tch" id="tchBox">
+      <h2 id="h-tch">✋ Yangi harakat o'rgatish <small>pozalarni o'zingiz qo'ying — personaj nom bilan bajaradi</small></h2>
+      <div class="row"><label>Kim ko'rsatadi <select id="tchWho" aria-label="Harakatni ko'rsatadigan personaj"></select></label>
+        <button class="primary" id="tchStart">✋ O'rgatishni boshlash</button><button id="tchEnd" hidden>✔ Tugatish</button></div>
+      <div id="tchTools" hidden>
+        <div class="tchai"><input id="tchAiText" placeholder="So'z bilan ayting, masalan: ikki qo'lini ko'tarib, aylanib, cho'kkalasin" aria-label="Harakat tavsifi"><button class="small" id="tchAiGo" title="Claude tavsifingizdan pozalar yasaydi, keyin o'zingiz tuzatasiz">🤖 Yasab ber</button></div>
+        <div class="tl">Tayyor pozadan boshlash:</div>
+        <div class="row" id="tchPresets"></div>
+        <div class="tl">Tana qismini tanlang, keyin surgichlarni suring:</div>
+        <div class="tchbody" id="tchBody" role="group" aria-label="Tana qismlari"></div>
+        <div class="tchsl" id="tchJoint"></div>
+        <div class="row"><button class="small" id="tchJ0">↺ Shu qismni tiklash</button><button class="small" id="tchMir">⇋ Chap↔o'ng almashtirish</button><button class="small" id="tchCopyLR">⇉ Shu qismni ikkinchi tomonga ko'chirish</button></div>
+        <div class="tl">Butun tana va joy:</div>
+        <div class="tchsl" id="tchWhole"></div>
+        <div class="row"><label>Shu pozagacha <input type="number" id="tchDur" value="0.4" min="0.05" max="10" step="0.05" style="width:62px"> s</label>
+          <button class="primary small" id="tchAdd">＋ Pozani kadr qilib qo'shish</button></div>
+        <div id="tchKeys"></div>
+        <div class="row"><button id="tchPlay">▶ Sinab ko'rish</button><label class="trk"><input type="checkbox" id="tchLoop"> aylanma</label><button class="small" id="tchNew">🗒 Yangidan</button></div>
+        <div class="row"><input id="tchName" placeholder="Harakat nomi, masalan: salom berish" aria-label="Harakat nomi"><button class="primary small" id="tchSave">💾 Harakatni saqlash</button></div>
+      </div>
+      <div class="msg" id="tchMsg">«O'rgatishni boshlash»ni bosing. Har bir pozani qo'yib «＋ Kadr» bilan qo'shing — personaj pozadan pozaga silliq o'tadi. Saqlagach, ssenariyda nomi bilan chaqiring: <code>A salom berish qilsin</code>.</div>
+    </section>
+
+    <section class="block" aria-labelledby="h-cam">
+      <h2 id="h-cam">Kameralar</h2>
+      <div class="row"><span class="tl">Asbob</span><div class="seg" role="group" aria-label="Kamera asbobi" id="camTool"><button data-m="translate" aria-pressed="true">✥ Ko'chirish (G)</button><button data-m="rotate" aria-pressed="false">⟳ Burish (R)</button></div></div>
+      <div class="cams" id="cams"></div>
+      <button id="saveCam">＋ Joriy ko'rinishni kamera sifatida saqlash</button>
+      <div class="row"><span class="tl">Jang kameralari:</span><select id="fightWho" aria-label="Kimga jang kameralari"></select><span>↔</span><select id="fightVs" aria-label="Kim bilan jang"></select><button class="small" id="fightCams">1 tepadan · 2 yonidan · 3 ko'zi bilan</button></div>
+      <div class="msg" id="camMsg">Sahnadagi kamera belgisini bosing va strelkalarni torting. «🎥 Operator» tugmasi bilan kamerani o'zingiz olib yurasiz. Kamera belgilari videoga tushmaydi.</div>
+    </section>
+
+    <section class="block" aria-labelledby="h-rec">
+      <h2 id="h-rec">Video</h2>
+      <div class="row">
+        <button class="rec" id="recBtn">⏺ Ssenariyni videoga yozish</button>
+        <label>Sifat <select id="recQ" aria-label="Video sifati"><option value="720">720p (HD)</option><option value="1080" selected>1080p (Full HD, 1K)</option><option value="1440">1440p (2K)</option></select></label>
+        <button class="rec" id="liveRecBtn" title="O'yin rejimida o'zingiz boshqarganingizni yozadi">⏺ Jonli yozish</button>
+      </div>
+      <div class="row"><label>Render sifati <select id="postMode" aria-label="Render sifati"><option value="rec" selected>Kino — faqat videoda</option><option value="always">Kino — doim (kuchli kompyuter)</option><option value="off">Oddiy (eng tez)</option></select></label></div>
+      <div class="row"><label><input type="checkbox" id="pixOn"> 🟦 Piksel uslubi (piksel-art ko'rinish, videoga ham yoziladi)</label></div>
+      <div class="row" id="pixRow2" hidden><label>Piksel kattaligi <select id="pixRows" aria-label="Piksel kattaligi"><option value="300">Mayda</option><option value="200" selected>O'rta</option><option value="130">Yirik</option><option value="90">Juda yirik</option></select></label><label>Nur <input type="range" id="pixGlow" min="0" max="2" step="0.1" value="1" aria-label="Nur kuchi"></label></div>
+      <div class="tl">Ekrandagi yozuv (videoga ham tushadi):</div>
+      <div class="row"><textarea id="ttlText" rows="2" placeholder="Sarlavha (piksel harflar), masalan: BE&#10;KIND" aria-label="Sarlavha"></textarea><select id="ttlPos" aria-label="Yozuv joyi"><option value="left">Chapda</option><option value="center">O'rtada</option><option value="bottom">Pastda</option></select></div>
+      <div class="row"><textarea id="ttlSub" rows="2" placeholder="Kichik matn (ixtiyoriy)" aria-label="Kichik matn"></textarea></div>
+      <div class="row"><label><input type="checkbox" id="sndOn" checked> 🔊 Ovoz effektlari (zarba, urilish, buzilish — videoga ham yoziladi)</label></div>
+      <div class="row"><label>Kadr <select id="recFps" aria-label="Kadr tezligi"><option value="30" selected>30 fps</option><option value="60">60 fps (juda silliq)</option></select></label></div>
+      <div class="reccams"><span class="tl">Qaysi kameralardan yozilsin (har biri alohida video):</span><div id="recCams"></div></div>
+      <div class="msg" id="recMsg">Ssenariy boshidan o'ynaladi va tanlangan formatda yozib olinadi. «Jonli yozish» esa siz klaviatura bilan boshqarayotganingizni yozadi; «To'xtatish» bilan tugatasiz. Nomlar va tugmalar videoga tushmaydi.</div>
+      <video id="preview" controls playsinline hidden></video>
+      <div id="takes"></div>
+      <button id="dlBtn" class="primary" hidden>⬇ Videoni yuklab olish</button>
+    </section>
+
+    <details><summary>Mashina modellari mualliflari</summary><div class="help" style="font-size:12px">Poly Pizza (poly.pizza) modellari: oq sedan, sport mashina, politsiya, fermer pikapi, krossover — Quaternius (CC0); xetchbek — Kay Lousberg (CC0); jip — Zsky (CC-BY 3.0); harbiy mashina — madtrollstudio (CC-BY 3.0); universal — Poly by Google (CC-BY 3.0); retro sport — Nick Ladd (CC-BY 3.0). CC-BY modellar bilan video joylasangiz, tavsifda muallifni ko'rsating.</div></details>
+    <details>
+      <summary>Buyruqlar ro'yxati</summary>
+      <p><b>Erkin yozing.</b> Ro'yxatdagi so'zlar shart emas: <code>A B ga zarba bersin</code>, <code>qizil personaj ko'kni do'pposlasin</code>, <code>hamma bir-biri bilan urishsin</code>. Dastur o'zi tushunmagan gapni Claude'ga tushuntirib beradi (birinchi marta ruxsat so'raladi).</p>
+      <p>Personajlar: <code>A</code> dan <code>O</code> gacha, <code>hammasi</code>. Sahnada yo'q personaj buyruqda chaqirilsa, o'zi sahnaga chiqadi. Narsalar nomi bilan: <code>quti</code>, <code>quti 2</code>, <code>mashina</code>… Raqam yozilmasa, eng yaqini olinadi. Bir qatordagi <code>va</code> bilan ajratilganlar bir vaqtda bajariladi.</p>
+      <table>
+        <tr><td>ko'tar · ol · pick up</td><td><code>A qutini olsin</code>, <code>C mashinani ko'tarsin</code>, <code>A B ni ko'tarsin</code></td></tr>
+        <tr><td>ot · uloqtir · throw</td><td><code>A qutini B ga otsin</code>, <code>A B ni to'siqqa uloqtirsin</code>, <code>C throws the car at A</code></td></tr>
+        <tr><td>qo'y · drop</td><td><code>A qutini qo'ysin</code></td></tr>
+        <tr><td>tep · kick</td><td><code>B koptokni A ga tepsin</code>, <code>C A ni tepsin</code></td></tr>
+        <tr><td>sindir · buz · break</td><td><code>B idishni sindirsin</code>, <code>A daraxtni sindirsin</code></td></tr>
+        <tr><td>itar · push</td><td><code>C bochkani itarsin</code>, <code>A mashinani B ga itarsin</code></td></tr>
+        <tr><td>o'tir · sit</td><td><code>B stulga o'tirsin</code>, <code>A skameykaga o'tirsin</code></td></tr>
+        <tr><td>qo'sh · add</td><td><code>quti qo'sh</code>, <code>A ning yoniga mashina qo'sh</code></td></tr>
+        <tr><td>yugur · run</td><td><code>A B ga qarab yugursin</code>, <code>B daraxtga yugursin</code></td></tr>
+        <tr><td>yur · bor · walk</td><td><code>C oldinga 2 metr yursin</code>, <code>A mashinaga borsin</code></td></tr>
+        <tr><td>musht · punch</td><td><code>A B ga musht ursin</code></td></tr>
+        <tr><td>hujum · attack</td><td><code>B C ga hujum qilsin</code></td></tr>
+        <tr><td>sakra · jump</td><td><code>hammasi sakrasin</code></td></tr>
+        <tr><td>yiqil · tur</td><td><code>B yiqilsin</code>, <code>B o'rnidan tursin</code></td></tr>
+        <tr><td>qoch · himoya</td><td><code>C qochsin</code>, <code>A himoyalansin</code></td></tr>
+        <tr><td>qara · turn</td><td><code>A C ga qarasin</code></td></tr>
+        <tr><td>salom · raqs · g'alaba</td><td><code>B qo'l silkitsin</code>, <code>C raqs tushsin</code>, <code>A g'alaba qilsin</code></td></tr>
+        <tr><td>↶ orqaga qaytarish</td><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> — oxirgi harakatni bekor qiladi (surish, qo'shish, o'chirish, tuzoq, ssenariy natijasi); ketma-ket bossangiz yana oldingisiga qaytadi</td></tr>
+        <tr><td>👹 monsterlar</td><td><code>bloodfang 1 A ga yursin</code>, <code>skelet B ga hujum qilsin</code>, <code>yuzsiz 1 yugursin 5 metr</code>, <code>ajal bo'kirsin</code>, <code>bloodfang yiqilsin keyin tursin</code>, <code>o'rgimchak yonsin</code>, <code>A bloodfangga musht ursin</code> — tuzoq, zarba, olov va balanddan yiqilish jonini kamaytiradi</td></tr>
+        <tr><td>maxluqlar</td><td><code>maxluq 3 A ga hujum qilsin</code>, <code>A 5-maxluqni tepsin</code>, <code>M8 B ni ko'tarsin</code></td></tr>
+        <tr><td>mashina</td><td><code>A mashinaga o'tirsin</code>, <code>A mashinani B ga haydasin</code>, <code>A mashinani oldinga 8 metr haydasin</code>, <code>A mashinadan tushsin</code></td></tr>
+        <tr><td>video harakati</td><td><code>video 1: A M3</code> (1-odam → A, 2-odam → 3-maxluq), <code>video 1</code> (bo'limda tanlangan rollar bilan)</td></tr>
+        <tr><td>kut · wait</td><td><code>kut 2 soniya</code></td></tr>
+        <tr><td>kamera</td><td><code>kamera 2</code>, <code>kamera 1 sekin</code>, <code>kamera A ni kuzat</code>, <code>kamera A 1-shaxs</code>, <code>kamera B 3-shaxs</code>, <code>kamera erkin</code></td></tr>
+        <tr><td>o'yin rejimi</td><td>Tepada «1-shaxs / 2-shaxs / 3-shaxs» ni bosing. Tanlangan personajni boshqarasiz: <code>W A S D</code> yoki strelkalar, <code>Shift</code> yugurish, <code>Probel</code> sakrash, <code>J</code> musht, <code>K</code> tepki, <code>E</code> olish/otish, <code>Q</code> qo'yish, <code>B</code> himoya</td></tr>
+      </table>
+    </details>
+  </aside>
+</div>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script>window.__threeReady = new Promise(r => { window.__threeResolve = r; });</script>
+<script type="module" src="lib/three-shim.js?v=4"></script>
+<script src="lib/mp4-muxer.js"></script>
+<script src="lib/mb.js?v=1"></script>
+<script src="lib/mbmux.js?v=1"></script>
+<script src="lib/atl.js?v=1"></script>
+<script src="lib/bezier.js?v=1"></script>
+<script src="lib/wavesurfer.js?v=1"></script>
+<script src="lib/cannon.min.js"></script>
+<script src="lib/gsap.min.js?v=3.15.0"></script>
+<script>
+/* Dastur kodi js/ papkasida bo'laklarga bo'lingan (har biri bitta mavzu). Bo'laklar ketma-ket ulanib, bitta skript sifatida ishga tushadi. */
+(async () => {
+  const VER = "v110", PARTS = ["00a_cloud", "00_core", "01_chars", "02_things", "03_sound_actions", "04_parser", "05_cameras", "06_weather_style", "06b_wind", "07_scene", "08_ui", "09_model", "10_img_model", "11_box_select", "12_motion", "13_places", "14_mc_grid", "15_mc_mesh", "16_pix_space", "17_course", "18_studio", "19_mutant_game", "20_blender", "20b_road_rec", "20c_plants", "20d_select_traj", "20e_constructor", "20f_traps", "20g_terrain", "20ga_textures", "20h_hurt", "20i_cars", "20j_monsters", "20k_transform", "20l_mon_move", "20n_mon_rig", "20o_horror", "20m_undo", "20p_ground_turn", "20q_scenes", "20r_crash", "20s_walk", "20sa_walkfix", "20t_campath", "20ta_camdir", "20tb_lights", "20tc_lightctl", "20te_trajacts", "20tf_camplan", "20u_recover", "20v_mrec", "20w_blank", "20x_fbxmotion", "20xa_newmodels", "20xb_police", "20xd_upload", "20xc_quickmove", "20y_esc", "20z_cardrive", "20za_teach", "20zb_fold", "20zc_palmove", "20zd_trees", "20ze_timeline", "20zf_eztree", "20zg_ezbrush", "20zh_sprunki_moves", "20zi_weapons", "20zj_director", "20zk_camtl", "20zl_camkeys", "20zm_camaim", "20zn_seq", "20zo_sprcam", "20zp_simple", "20zq_vtl", "20zr_vtl2", "20zs_layout", "20zt_tlall", "20zu_fxnode", "22_quality", "22b_perf", "22c_pp", "22d_libs", "21_loop"];
+  try {
+    await window.__threeReady;
+    const src = await Promise.all(PARTS.map(n => fetch(new URL("js/" + n + ".js?v=" + VER, document.baseURI).href).then(r => { if (!r.ok) throw new Error(n + ".js: " + r.status); return r.text(); })));
+    const code = "window.__csStart = 1;\n" + src.join("\n") + "\n//# sourceURL=chizma-sahna.js";
+    const s = document.createElement("script"); s.textContent = code; document.body.appendChild(s);
+    if (!window.__csStart){ const b = document.createElement("script"); b.src = URL.createObjectURL(new Blob([code], { type: "text/javascript" })); document.body.appendChild(b); }
+  } catch (e){
+    const d = document.createElement("div"); d.style.cssText = "position:fixed;top:8px;left:8px;right:8px;z-index:99;background:#d9412b;color:#fff;padding:10px;border-radius:8px;font:14px sans-serif";
+    d.textContent = "Dastur fayllarini yuklab bo'lmadi: " + e.message + ". Sahifani yangilang."; document.body.appendChild(d);
+  }
+})();
+</script>
+</body>
+</html>
