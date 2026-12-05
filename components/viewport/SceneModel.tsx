@@ -2,13 +2,15 @@
 
 import { Component, memo, Suspense, use, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useThree } from "@react-three/fiber";
-import { AnimationMixer, Box3, Vector3, type Group, type Mesh, type Object3D } from "three";
+import { AnimationMixer, Box3, Vector3, type Group, type Mesh, type Object3D, type SkinnedMesh } from "three";
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import { inPlaceClip, loadModelAsset, type LoadedModel } from "@/lib/models/modelLoader";
 import { motionClipFor, motionIdOf } from "@/lib/animation/motions";
 import { evaluateStrips } from "@/lib/models/strips";
 import { registerObject3D } from "@/lib/attach/registry";
 import { useAssetStore } from "@/store/assetStore";
+import { useRigStore } from "@/store/rigStore";
+import { RigMarkers } from "@/components/rig/RigMarkers";
 import { useEditorStore } from "@/store/editorStore";
 import { useIsActive, useIsSelected } from "@/store/selectionStore";
 import { useSelectOnClick } from "./selectOnClick";
@@ -37,7 +39,7 @@ class ModelErrorBoundary extends Component<{ children: ReactNode }, { failed: bo
 }
 
 /** Plays the object's animation strips at the current timeline frame. */
-function useStripAnimation(root: Object3D, loaded: LoadedModel, obj: ModelObject) {
+function useStripAnimation(root: Object3D, loaded: LoadedModel, obj: ModelObject, rigging: boolean) {
   const frame = useEditorStore((s) => s.currentFrame);
   const fps = useEditorStore((s) => s.fps);
   const invalidate = useThree((s) => s.invalidate);
@@ -52,8 +54,10 @@ function useStripAnimation(root: Object3D, loaded: LoadedModel, obj: ModelObject
       if (!id) return loaded.clips.get(name);
       return motions[id] ? (motionClipFor(loaded, motions[id]) ?? undefined) : undefined;
     };
-    const poses = evaluateStrips(obj.strips, frame, fps, (name) => clipOf(name)?.duration ?? 0);
+    const poses = rigging ? [] : evaluateStrips(obj.strips, frame, fps, (name) => clipOf(name)?.duration ?? 0);
     mixer.stopAllAction();
+    // Bone setup shows the model in its rest pose, where the joints are placed.
+    if (rigging) root.traverse((o) => (o as SkinnedMesh).isSkinnedMesh && (o as SkinnedMesh).skeleton.pose());
     for (const p of poses) {
       const base = clipOf(p.strip.clip);
       if (!base) continue;
@@ -64,7 +68,7 @@ function useStripAnimation(root: Object3D, loaded: LoadedModel, obj: ModelObject
     }
     mixer.update(0);
     invalidate();
-  }, [mixer, loaded, motions, obj.strips, frame, fps, invalidate]);
+  }, [mixer, root, loaded, motions, obj.strips, frame, fps, invalidate, rigging]);
 }
 
 function ModelContent({ asset, obj, selected }: { asset: ModelAsset; obj: ModelObject; selected: boolean }) {
@@ -86,12 +90,25 @@ function ModelContent({ asset, obj, selected }: { asset: ModelAsset; obj: ModelO
     });
   }, [root, obj.castShadow, obj.receiveShadow]);
 
-  useStripAnimation(root, loaded, obj);
+  const rigging = useRigStore((s) => s.objectId === obj.id);
+  useStripAnimation(root, loaded, obj, rigging);
+
+  // While placing bones the joints sit inside the body: let clicks reach them.
+  useEffect(() => {
+    if (!rigging) return;
+    const meshes: Mesh[] = [];
+    root.traverse((o) => (o as Mesh).isMesh && meshes.push(o as Mesh));
+    for (const m of meshes) m.raycast = () => {};
+    return () => {
+      for (const m of meshes) delete (m as Partial<Mesh>).raycast;
+    };
+  }, [root, rigging]);
 
   return (
     <group scale={asset.baseScale} position-y={asset.groundOffset}>
       <primitive object={root} />
-      {selected && (
+      {rigging && <RigMarkers />}
+      {selected && !rigging && (
         <mesh position={bounds.center} userData={{ editorOnly: true }} raycast={() => null}>
           <boxGeometry args={[bounds.size.x, bounds.size.y, bounds.size.z]} />
           <meshBasicMaterial color={SELECTION_COLOR} wireframe transparent opacity={0.6} />
@@ -107,6 +124,7 @@ export const SceneModel = memo(function SceneModel({ obj }: { obj: ModelObject }
   const active = useIsActive(obj.id);
   const asset = useAssetStore((s) => s.models[obj.modelId]);
   const [group, setGroup] = useState<Group | null>(null);
+  const rigging = useRigStore((s) => s.objectId === obj.id);
 
   const onClick = useSelectOnClick(obj.id, obj.visible);
   useEffect(() => (group ? registerObject3D(obj.id, group) : undefined), [group, obj.id]);
@@ -133,7 +151,7 @@ export const SceneModel = memo(function SceneModel({ obj }: { obj: ModelObject }
         ) : null}
       </group>
       {obj.effect && group && <CharacterEffect kind={obj.effect} target={group} />}
-      {active && obj.visible && group && <TransformGizmo id={obj.id} object={group} />}
+      {active && !rigging && obj.visible && group && <TransformGizmo id={obj.id} object={group} />}
     </>
   );
 });

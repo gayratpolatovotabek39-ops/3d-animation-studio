@@ -3,6 +3,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { captureRig, retargetClip, type RigData } from "@/lib/animation/retarget";
+import { applyAutoRig, estimateJoints, hasOwnSkeleton, rigKey, type RigJoints } from "@/lib/animation/autoRig";
 import type { ClipInfo, ModelAsset, ModelFormat, ModelSource } from "@/types/scene";
 
 /**
@@ -72,11 +73,14 @@ const cache = new Map<string, Promise<LoadedModel>>();
 
 /** Parse (once) the model and all its animation files. Use with React `use()`. */
 export function loadModelAsset(asset: ModelAsset): Promise<LoadedModel> {
-  const key = `${asset.id}:${asset.sources.length}`;
+  const joints = asset.autoRig as RigJoints | undefined;
+  const key = `${asset.id}:${asset.sources.length}:${rigKey(joints)}`;
   let p = cache.get(key);
   if (!p) {
     p = Promise.all(asset.sources.map(parseSource)).then((parsed) => {
       const scene = parsed[0].scene;
+      // A static model with program-made bones: skin it before reading the rig.
+      if (joints) applyAutoRig(scene, joints);
       const rig = captureRig(scene);
       const clips = new Map<string, AnimationClip>();
       for (const { info, clip } of nameClips(parsed, asset.sources)) {
@@ -177,6 +181,11 @@ export async function createModelAsset(file: File): Promise<ModelAsset> {
   };
 }
 
+/** Parse the model file alone (no rig, no cache): for estimating where bones go. */
+export async function loadBareModel(asset: ModelAsset): Promise<Object3D> {
+  return (await parseSource(asset.sources[0])).scene;
+}
+
 /**
  * Asset for a model shipped in /public. Its src is a URL (not embedded), so
  * saved projects stay small. Scaled so its height is `size` metres, or its
@@ -187,6 +196,7 @@ export async function createUrlModelAsset(
   name: string,
   url: string,
   size: number | { length: number },
+  options: { autoRig?: boolean } = {},
 ): Promise<ModelAsset> {
   const source: ModelSource = { name: `${name}.glb`, format: "gltf", src: url };
   const parsed = await parseSource(source);
@@ -202,6 +212,7 @@ export async function createUrlModelAsset(
     clips: nameClips([parsed], [source]).map((c) => c.info),
     baseScale,
     groundOffset: Number.isFinite(box.min.y) ? -box.min.y * baseScale : 0,
+    ...(options.autoRig && !hasOwnSkeleton(parsed.scene) ? { autoRig: estimateJoints(parsed.scene) } : {}),
   };
 }
 

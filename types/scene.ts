@@ -237,6 +237,12 @@ export interface ModelAsset {
   baseScale: number;
   /** Lift so the model's feet sit on the ground (applied after baseScale). */
   groundOffset: number;
+  /**
+   * Bones added by the program (auto-rig) for a model without its own
+   * skeleton: joint positions by JointId (lib/animation/autoRig.ts), in the
+   * model file's own space. Lets Motion library clips move static models.
+   */
+  autoRig?: Record<string, Vec3>;
 }
 
 /**

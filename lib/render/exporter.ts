@@ -1,5 +1,5 @@
 import type { RootState } from "@react-three/fiber";
-import { Vector2, type Object3D, type PerspectiveCamera } from "three";
+import { Vector2, type Light, type LightShadow, type Mesh, type Object3D, type PerspectiveCamera, type Texture } from "three";
 import { loadModelAsset } from "@/lib/models/modelLoader";
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
@@ -34,24 +34,81 @@ export interface RenderSize {
 export const RENDER_SIZES: RenderSize[] = [
   { id: "720p", label: "HD 1280×720", width: 1280, height: 720 },
   { id: "1080p", label: "Full HD 1920×1080", width: 1920, height: 1080 },
+  { id: "1440p", label: "2K QHD 2560×1440", width: 2560, height: 1440 },
+  { id: "2160p", label: "4K UHD 3840×2160 (slow)", width: 3840, height: 2160 },
   { id: "shorts720", label: "Shorts 720×1280 (vertical, light)", width: 720, height: 1280 },
   { id: "shorts", label: "Shorts 1080×1920 (vertical)", width: 1080, height: 1920 },
+  { id: "shorts1440", label: "Shorts 1440×2560 (vertical, sharp)", width: 1440, height: 2560 },
   { id: "square", label: "Square 1080×1080", width: 1080, height: 1080 },
 ];
 
-export type RenderQuality = "draft" | "normal" | "high";
+export type RenderQuality = "draft" | "normal" | "high" | "ultra" | "max";
 
 export const QUALITY_OPTIONS: { id: RenderQuality; label: string; hint: string }[] = [
   { id: "draft", label: "Draft", hint: "Half size, fastest — for checking timing" },
   { id: "normal", label: "Normal", hint: "Full size" },
   { id: "high", label: "High", hint: "Full size + 2× anti-aliasing (smooth edges, slower)" },
+  { id: "ultra", label: "Ultra", hint: "3× anti-aliasing, sharp 4K shadows, sharper textures, higher bitrate" },
+  { id: "max", label: "Maximum", hint: "4× anti-aliasing, 8K shadows, top bitrate — slowest, best for the final video" },
 ];
 
-const QUALITY = {
-  draft: { scale: 0.5, supersample: 1 },
-  normal: { scale: 1, supersample: 1 },
-  high: { scale: 1, supersample: 2 },
-} as const;
+/**
+ * supersample: render N× larger, then shrink (smooth edges, fine detail).
+ * shadow: shadow map size while rendering (sharper shadows; 0 = keep the viewport's).
+ * bitrate: bits per pixel per frame for video.
+ */
+const QUALITY: Record<RenderQuality, { scale: number; supersample: number; shadow: number; bitrate: number }> = {
+  draft: { scale: 0.5, supersample: 1, shadow: 0, bitrate: 0.2 },
+  normal: { scale: 1, supersample: 1, shadow: 0, bitrate: 0.25 },
+  high: { scale: 1, supersample: 2, shadow: 0, bitrate: 0.3 },
+  ultra: { scale: 1, supersample: 3, shadow: 4096, bitrate: 0.45 },
+  max: { scale: 1, supersample: 4, shadow: 8192, bitrate: 0.6 },
+};
+
+/**
+ * Sharper shadows and textures for the final render; returns a function that
+ * puts the viewport's (lighter) settings back.
+ */
+function boostScene(quality: RenderQuality): () => void {
+  const q = QUALITY[quality];
+  if (!q.shadow) return () => {};
+  const { gl, scene } = getThree!();
+  const maxTex = gl.capabilities.maxTextureSize;
+  const shadow = Math.min(q.shadow, maxTex);
+  const aniso = gl.capabilities.getMaxAnisotropy();
+  const undo: (() => void)[] = [];
+  scene.traverse((o) => {
+    const light = o as Light & { shadow?: LightShadow };
+    if (light.isLight && light.shadow && light.castShadow) {
+      const s = light.shadow;
+      const old = s.mapSize.clone();
+      s.mapSize.set(shadow, shadow);
+      s.map?.dispose();
+      s.map = null;
+      undo.push(() => {
+        s.mapSize.copy(old);
+        s.map?.dispose();
+        s.map = null;
+      });
+    }
+    const mesh = o as Mesh;
+    if (!mesh.isMesh) return;
+    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      for (const key of ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap"] as const) {
+        const t = (m as unknown as Record<string, Texture | null | undefined>)[key];
+        if (!t || t.anisotropy >= aniso) continue;
+        const old = t.anisotropy;
+        t.anisotropy = aniso;
+        t.needsUpdate = true;
+        undo.push(() => {
+          t.anisotropy = old;
+          t.needsUpdate = true;
+        });
+      }
+    }
+  });
+  return () => undo.forEach((u) => u());
+}
 
 /** Waits for React to apply a store change (rAF, with a timeout for hidden tabs). */
 const settle = async () => {
@@ -102,12 +159,26 @@ export function renderCamera(): PerspectiveCamera {
 /** Renders frames at a fixed size into a 2D canvas, then puts the viewport back. */
 function createFrameRenderer(size: RenderSize, quality: RenderQuality) {
   const { gl, scene } = getThree!();
-  const q = QUALITY[quality];
-  const w = Math.round((size.width * q.scale) / 2) * 2; // encoders want even sizes
-  const h = Math.round((size.height * q.scale) / 2) * 2;
+  const q0 = QUALITY[quality];
+  const w = Math.round((size.width * q0.scale) / 2) * 2; // encoders want even sizes
+  const h = Math.round((size.height * q0.scale) / 2) * 2;
+  // Big supersampling at 4K would need gigabytes of GPU memory: stay within
+  // the GPU's texture limit and ~64 million rendered pixels.
+  const limit = Math.min(gl.capabilities.maxTextureSize, 16384);
+  const supersample = Math.max(
+    1,
+    Math.min(q0.supersample, Math.floor(limit / Math.max(w, h)), Math.floor(Math.sqrt(64e6 / (w * h)))),
+  );
+  const q = { ...q0, supersample };
   const out = Object.assign(document.createElement("canvas"), { width: w, height: h });
   const ctx = out.getContext("2d")!;
   ctx.imageSmoothingQuality = "high";
+  // Shrinking 3–4× in one step skips pixels; halve in steps instead (like mipmaps).
+  const steps: HTMLCanvasElement[] = [];
+  for (let k = supersample; k > 2; k = Math.ceil(k / 2)) {
+    steps.push(Object.assign(document.createElement("canvas"), { width: Math.ceil((w * k) / 2), height: Math.ceil((h * k) / 2) }));
+  }
+  const unboost = boostScene(quality);
 
   const prevPixelRatio = gl.getPixelRatio();
   const prevSize = gl.getSize(new Vector2());
@@ -132,9 +203,22 @@ function createFrameRenderer(size: RenderSize, quality: RenderQuality) {
       else gl.render(scene, cam);
       // Copy (and downscale when supersampling) in the same task — the WebGL
       // buffer is cleared after compositing.
-      ctx.drawImage(gl.domElement, 0, 0, w * q.supersample, h * q.supersample, 0, 0, w, h);
+      let src: CanvasImageSource = gl.domElement;
+      let sw = w * q.supersample, sh = h * q.supersample;
+      for (const c of steps) {
+        const c2 = c.getContext("2d")!;
+        c2.imageSmoothingQuality = "high";
+        c2.drawImage(src, 0, 0, sw, sh, 0, 0, c.width, c.height);
+        src = c;
+        sw = c.width;
+        sh = c.height;
+      }
+      ctx.drawImage(src, 0, 0, sw, sh, 0, 0, w, h);
     },
+    /** Bits per pixel per frame for the video encoder. */
+    bitrate: q.bitrate,
     dispose() {
+      unboost();
       bloom?.dispose();
       gl.setPixelRatio(prevPixelRatio);
       gl.setSize(prevSize.x, prevSize.y, false);
@@ -178,9 +262,9 @@ export async function renderImage(size: RenderSize, quality: RenderQuality) {
 }
 
 /** Encoder settings this browser supports for frame-by-frame video. */
-async function pickEncoder(width: number, height: number, fps: number) {
+async function pickEncoder(width: number, height: number, fps: number, bitsPerPixel = 0.25) {
   if (typeof VideoEncoder === "undefined") return null;
-  const bitrate = Math.round(width * height * fps * 0.25); // ~12 Mbps at 1080p24
+  const bitrate = Math.round(width * height * fps * bitsPerPixel); // 0.25 ≈ 12 Mbps at 1080p24
   for (const [codec, codecId] of [
     ["vp09.00.40.08", "V_VP9"],
     ["vp8", "V_VP8"],
@@ -219,7 +303,7 @@ export async function renderAnimation({ size, quality, start, end, onProgress, s
   let encoder: VideoEncoder | null = null;
 
   try {
-    const picked = await pickEncoder(r.width, r.height, fps);
+    const picked = await pickEncoder(r.width, r.height, fps, r.bitrate);
     if (!picked) throw new Error("This browser cannot encode video. Please use Chrome or Edge.");
     const muxer = new WebmMuxer(picked.codecId, r.width, r.height);
     let failure: Error | null = null;

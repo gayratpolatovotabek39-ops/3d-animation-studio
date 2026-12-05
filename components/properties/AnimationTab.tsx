@@ -9,6 +9,7 @@ import { MODEL_ACCEPT, withAnimationFile } from "@/lib/models/modelLoader";
 import { motionClipName, motionIdOf, motionLoops } from "@/lib/animation/motions";
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
+import { RigSection } from "@/components/rig/RigSection";
 import { useSceneStore } from "@/store/sceneStore";
 import type { ModelObject } from "@/types/scene";
 
@@ -81,6 +82,7 @@ export function AnimationTab({ obj }: { obj: ModelObject }) {
 
   return (
     <div className="flex flex-col gap-2 p-2">
+      <RigSection obj={obj} asset={asset} />
       <Section title="Animations">
         {asset.clips.length || motionList.length ? (
           <div className="flex items-center gap-1.5">

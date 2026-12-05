@@ -6,7 +6,8 @@ import { createUrlModelAsset } from "./modelLoader";
  * Fantasy warriors and beasts in /public/models/monsters (GLB). The originals
  * have 1–2.4 million triangles; they were decimated to ~90k in Blender and
  * their textures shrunk to 1K WebP. Most are posed statues (no skeleton);
- * Fire Dragon is rigged and has its own animation.
+ * Fire Dragon is rigged and has its own animation. Warriors get program-made
+ * bones (auto-rig) when added, so Motion library clips move them.
  */
 export interface MonsterDef {
   id: string;
@@ -49,8 +50,12 @@ export const monsterThumb = (m: MonsterDef) => `models/monsters/${m.id}.png`;
 export async function addMonster(m: MonsterDef) {
   const assetId = `monster:${m.id}`;
   const store = useAssetStore.getState();
-  if (!store.models[assetId]) {
-    store.putModel(await createUrlModelAsset(assetId, m.name, `models/monsters/${m.id}.glb`, m.height));
+  const old = store.models[assetId];
+  // Warriors are humanoid statues: give them bones so motions move them
+  // (also for projects saved before auto-rigging existed).
+  const rig = m.group === "warriors";
+  if (!old || (rig && !("autoRig" in old))) {
+    store.putModel(await createUrlModelAsset(assetId, m.name, `models/monsters/${m.id}.glb`, m.height, { autoRig: rig }));
   }
   addModelInstance(assetId);
 }

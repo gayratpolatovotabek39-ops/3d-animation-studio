@@ -1,0 +1,393 @@
+import {
+  Bone,
+  BufferAttribute,
+  BufferGeometry,
+  Matrix4,
+  Skeleton,
+  SkinnedMesh,
+  Vector3,
+  type Material,
+  type Mesh,
+  type Object3D,
+} from "three";
+import type { Vec3 } from "@/types/scene";
+
+/**
+ * Auto-rig: give a static (unskinned) humanoid model a skeleton so Motion
+ * library clips can move it. The skeleton uses Mixamo bone names, so the
+ * retargeter (retarget.ts) recognises every body part. Joints are stored in
+ * the model's own space (the loaded file's root, before baseScale).
+ *
+ * Skin weights are computed from each vertex's distance to the bones (scaled
+ * by how thick that body part usually is), so it works on any mesh without a
+ * manual weight paint. Good for statues and game models; fine details such as
+ * capes or long weapons follow the nearest bone.
+ */
+
+export const JOINTS = [
+  "hips",
+  "spine",
+  "chest",
+  "neck",
+  "head",
+  "headTop",
+  "shoulderL",
+  "armL",
+  "elbowL",
+  "handL",
+  "shoulderR",
+  "armR",
+  "elbowR",
+  "handR",
+  "legL",
+  "kneeL",
+  "footL",
+  "toeL",
+  "legR",
+  "kneeR",
+  "footR",
+  "toeR",
+] as const;
+export type JointId = (typeof JOINTS)[number];
+export type RigJoints = Record<JointId, Vec3>;
+
+export const JOINT_LABELS: Record<JointId, string> = {
+  hips: "Bel",
+  spine: "Qorin",
+  chest: "Ko'krak",
+  neck: "Bo'yin",
+  head: "Bosh",
+  headTop: "Bosh tepasi",
+  shoulderL: "Chap yelka",
+  armL: "Chap yelka bo'g'imi",
+  elbowL: "Chap tirsak",
+  handL: "Chap qo'l",
+  shoulderR: "O'ng yelka",
+  armR: "O'ng yelka bo'g'imi",
+  elbowR: "O'ng tirsak",
+  handR: "O'ng qo'l",
+  legL: "Chap son",
+  kneeL: "Chap tizza",
+  footL: "Chap to'piq",
+  toeL: "Chap barmoqlar",
+  legR: "O'ng son",
+  kneeR: "O'ng tizza",
+  footR: "O'ng to'piq",
+  toeR: "O'ng barmoqlar",
+};
+
+/** Mirror partner of a joint (L ↔ R), or itself for the centre line. */
+export const mirrorOf = (j: JointId): JointId =>
+  j.endsWith("L") ? (`${j.slice(0, -1)}R` as JointId) : j.endsWith("R") ? (`${j.slice(0, -1)}L` as JointId) : j;
+
+/**
+ * Bones built from the joints: [bone name, joint it starts at, parent bone,
+ * joint the bone points to (for weights), thickness as a share of the height].
+ */
+const BONES: [string, JointId, string | null, JointId | null, number][] = [
+  ["mixamorigHips", "hips", null, "spine", 0.09],
+  ["mixamorigSpine", "spine", "mixamorigHips", "chest", 0.09],
+  ["mixamorigSpine1", "chest", "mixamorigSpine", null, 0],
+  ["mixamorigSpine2", "chest", "mixamorigSpine1", "neck", 0.09],
+  ["mixamorigNeck", "neck", "mixamorigSpine2", "head", 0.035],
+  ["mixamorigHead", "head", "mixamorigNeck", "headTop", 0.06],
+  ["mixamorigHeadTop_End", "headTop", "mixamorigHead", null, 0],
+  ["mixamorigLeftShoulder", "shoulderL", "mixamorigSpine2", "armL", 0.045],
+  ["mixamorigLeftArm", "armL", "mixamorigLeftShoulder", "elbowL", 0.04],
+  ["mixamorigLeftForeArm", "elbowL", "mixamorigLeftArm", "handL", 0.035],
+  ["mixamorigLeftHand", "handL", "mixamorigLeftForeArm", null, 0.035],
+  ["mixamorigRightShoulder", "shoulderR", "mixamorigSpine2", "armR", 0.045],
+  ["mixamorigRightArm", "armR", "mixamorigRightShoulder", "elbowR", 0.04],
+  ["mixamorigRightForeArm", "elbowR", "mixamorigRightArm", "handR", 0.035],
+  ["mixamorigRightHand", "handR", "mixamorigRightForeArm", null, 0.035],
+  ["mixamorigLeftUpLeg", "legL", "mixamorigHips", "kneeL", 0.055],
+  ["mixamorigLeftLeg", "kneeL", "mixamorigLeftUpLeg", "footL", 0.045],
+  ["mixamorigLeftFoot", "footL", "mixamorigLeftLeg", "toeL", 0.035],
+  ["mixamorigLeftToeBase", "toeL", "mixamorigLeftFoot", null, 0.03],
+  ["mixamorigRightUpLeg", "legR", "mixamorigHips", "kneeR", 0.055],
+  ["mixamorigRightLeg", "kneeR", "mixamorigRightUpLeg", "footR", 0.045],
+  ["mixamorigRightFoot", "footR", "mixamorigRightLeg", "toeR", 0.035],
+  ["mixamorigRightToeBase", "toeR", "mixamorigRightFoot", null, 0.03],
+];
+
+/** Lines between joints, for drawing the skeleton in the editor. */
+export const RIG_LINES: [JointId, JointId][] = BONES.flatMap(([, from, , to]) =>
+  to ? [[from, to] as [JointId, JointId]] : [],
+);
+
+const AUTO_RIG = "autoRig";
+
+/** Has the model its own skeleton (skinned meshes)? Then it needs no auto-rig. */
+export function hasOwnSkeleton(root: Object3D): boolean {
+  let found = false;
+  root.traverse((o) => {
+    if ((o as SkinnedMesh).isSkinnedMesh && !o.userData[AUTO_RIG]) found = true;
+  });
+  return found;
+}
+
+/** Every vertex of the model, in the root's space (stride 3). */
+function vertices(root: Object3D, maxPerMesh = 40000): Float32Array {
+  root.updateWorldMatrix(true, true);
+  const inv = new Matrix4().copy(root.matrixWorld).invert();
+  const parts: Float32Array[] = [];
+  const v = new Vector3();
+  const m = new Matrix4();
+  root.traverse((o) => {
+    const mesh = o as Mesh;
+    if (!mesh.isMesh || !mesh.geometry?.attributes.position || o.userData.editorOnly) return;
+    const pos = mesh.geometry.attributes.position;
+    const step = Math.max(1, Math.floor(pos.count / maxPerMesh));
+    m.multiplyMatrices(inv, mesh.matrixWorld);
+    const out = new Float32Array(Math.ceil(pos.count / step) * 3);
+    let k = 0;
+    for (let i = 0; i < pos.count; i += step) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(m);
+      out[k++] = v.x;
+      out[k++] = v.y;
+      out[k++] = v.z;
+    }
+    parts.push(out.subarray(0, k));
+  });
+  const all = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    all.set(p, o);
+    o += p.length;
+  }
+  return all;
+}
+
+const median = (a: number[], fallback: number) => {
+  if (!a.length) return fallback;
+  const s = [...a].sort((x, y) => x - y);
+  return s[s.length >> 1];
+};
+
+/**
+ * Guess where the joints are from the mesh alone, using usual human
+ * proportions. Assumes the model stands upright (Y up) and faces +Z, so its
+ * left side is +X. Good enough to start from; the joints can be dragged.
+ */
+export function estimateJoints(root: Object3D): RigJoints {
+  const pts = vertices(root);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < pts.length; i += 3) {
+    minX = Math.min(minX, pts[i]);
+    maxX = Math.max(maxX, pts[i]);
+    minY = Math.min(minY, pts[i + 1]);
+    maxY = Math.max(maxY, pts[i + 1]);
+    minZ = Math.min(minZ, pts[i + 2]);
+    maxZ = Math.max(maxZ, pts[i + 2]);
+  }
+  if (!Number.isFinite(minY)) {
+    minX = minY = minZ = -0.5;
+    maxX = maxY = maxZ = 0.5;
+  }
+  const H = Math.max(maxY - minY, 1e-6);
+  const y = (f: number) => minY + f * H;
+
+  // Body centre line: the middle of the vertices near the torso height.
+  const midX: number[] = [];
+  for (let i = 0; i < pts.length; i += 3) if (pts[i + 1] > y(0.45) && pts[i + 1] < y(0.8)) midX.push(pts[i]);
+  const cx = median(midX, (minX + maxX) / 2);
+
+  /** Depth (z) of the body's core at a height: middle of the vertices near the centre line. */
+  const coreZ = (f: number, halfWidth = 0.08) => {
+    const zs: number[] = [];
+    for (let i = 0; i < pts.length; i += 3)
+      if (Math.abs(pts[i + 1] - y(f)) < 0.04 * H && Math.abs(pts[i] - cx) < halfWidth * H) zs.push(pts[i + 2]);
+    if (!zs.length) return (minZ + maxZ) / 2;
+    zs.sort((a, b) => a - b);
+    return (zs[Math.floor(zs.length * 0.1)] + zs[Math.floor(zs.length * 0.9)]) / 2;
+  };
+
+  /** Middle of one leg (side +1: left) between two heights. */
+  const legAt = (side: 1 | -1, f0: number, f1: number) => {
+    const xs: number[] = [], zs: number[] = [];
+    for (let i = 0; i < pts.length; i += 3) {
+      const dx = (pts[i] - cx) * side;
+      if (pts[i + 1] > y(f0) && pts[i + 1] < y(f1) && dx > 0.01 * H && dx < 0.25 * H) {
+        xs.push(pts[i]);
+        zs.push(pts[i + 2]);
+      }
+    }
+    return [median(xs, cx + side * 0.06 * H), median(zs, coreZ(f0))] as const;
+  };
+
+  const J = {} as RigJoints;
+  const zHips = coreZ(0.52);
+  const zChest = coreZ(0.74);
+  J.hips = [cx, y(0.52), zHips];
+  J.spine = [cx, y(0.62), (zHips + zChest) / 2];
+  J.chest = [cx, y(0.74), zChest];
+  J.neck = [cx, y(0.85), coreZ(0.85, 0.05)];
+  const zHead = coreZ(0.92, 0.06);
+  J.head = [cx, y(0.88), zHead];
+  J.headTop = [cx, y(1), zHead];
+
+  for (const side of [1, -1] as const) {
+    const s = side === 1 ? "L" : "R";
+    const shoulder: Vec3 = [cx + side * 0.03 * H, y(0.81), zChest];
+    const arm: Vec3 = [cx + side * 0.1 * H, y(0.8), zChest];
+    // Hand: the farthest point of the model on that side, within arm's reach.
+    let best = -1, tip: Vec3 = [arm[0], y(0.4), arm[2]];
+    for (let i = 0; i < pts.length; i += 3) {
+      const dx = (pts[i] - cx) * side;
+      if (dx < 0.08 * H || pts[i + 1] < y(0.3)) continue;
+      const d = Math.hypot(pts[i] - arm[0], pts[i + 1] - arm[1], pts[i + 2] - arm[2]);
+      if (d > best && d < 0.48 * H) {
+        best = d;
+        tip = [pts[i], pts[i + 1], pts[i + 2]];
+      }
+    }
+    const reach = new Vector3(...tip).sub(new Vector3(...arm));
+    const len = Math.min(reach.length(), 0.42 * H);
+    if (len < 0.15 * H) reach.set(side * 0.06, -1, 0).normalize().multiplyScalar(0.36 * H);
+    else reach.setLength(len * 0.86); // the wrist sits a bit before the fingertips
+    const hand = new Vector3(...arm).add(reach);
+    // Elbow halfway, slightly behind (arms bend forward).
+    const elbow = new Vector3(...arm).lerp(hand, 0.5).add(new Vector3(0, 0, -0.015 * H));
+    J[`shoulder${s}`] = shoulder;
+    J[`arm${s}`] = arm;
+    J[`elbow${s}`] = elbow.toArray() as Vec3;
+    J[`hand${s}`] = hand.toArray() as Vec3;
+
+    const [kx, kz] = legAt(side, 0.2, 0.34);
+    const [fx, fz] = legAt(side, 0.03, 0.1);
+    J[`leg${s}`] = [cx + side * 0.055 * H, y(0.5), zHips];
+    J[`knee${s}`] = [kx, y(0.27), kz + 0.01 * H];
+    J[`foot${s}`] = [fx, y(0.045), fz - 0.01 * H];
+    J[`toe${s}`] = [fx, y(0.01), fz + 0.07 * H];
+  }
+  return J;
+}
+
+/** Mirror the joints of one side onto the other, across the body's centre line. */
+export function mirrorJoints(j: RigJoints, from: "L" | "R"): RigJoints {
+  const out = { ...j };
+  const cx = j.hips[0];
+  for (const id of JOINTS) {
+    if (!id.endsWith(from)) continue;
+    const p = j[id];
+    out[mirrorOf(id)] = [2 * cx - p[0], p[1], p[2]];
+  }
+  return out;
+}
+
+/** Short stable text for cache keys (changes when any joint moves). */
+export const rigKey = (j: RigJoints | null | undefined) =>
+  j ? JOINTS.map((id) => j[id].map((v) => v.toFixed(4)).join(",")).join(";") : "";
+
+/** Flip the triangle winding (for meshes mirrored by a negative scale). */
+function flipWinding(g: BufferGeometry) {
+  if (g.index) {
+    const a = g.index.array;
+    for (let i = 0; i < a.length; i += 3) [a[i + 1], a[i + 2]] = [a[i + 2], a[i + 1]];
+    g.index.needsUpdate = true;
+  }
+}
+
+/**
+ * Build the skeleton and turn every mesh into a skinned mesh bound to it.
+ * Meshes are moved straight under `root` with their geometry baked in root
+ * space. Does nothing when the model already has its own skeleton.
+ */
+export function applyAutoRig(root: Object3D, joints: RigJoints): boolean {
+  if (hasOwnSkeleton(root)) return false;
+  root.updateWorldMatrix(true, true);
+  const inv = new Matrix4().copy(root.matrixWorld).invert();
+
+  // Bones with no rotation: the position is the offset from the parent joint.
+  const bones = new Map<string, Bone>();
+  const height = Math.max(joints.headTop[1] - Math.min(joints.toeL[1], joints.toeR[1], joints.footL[1]), 1e-6);
+  for (const [name, at, parent] of BONES) {
+    const b = new Bone();
+    b.name = name;
+    const p = new Vector3(...joints[at]);
+    if (parent) {
+      const pj = BONES.find((x) => x[0] === parent)![1];
+      p.sub(new Vector3(...joints[pj]));
+      bones.get(parent)!.add(b);
+    }
+    b.position.copy(p);
+    bones.set(name, b);
+  }
+  const hips = bones.get("mixamorigHips")!;
+  hips.userData[AUTO_RIG] = true;
+  root.add(hips);
+  root.updateMatrixWorld(true);
+  const list = [...bones.values()];
+  const skeleton = new Skeleton(list);
+
+  // Weighting segments: start joint → end joint (or a point for end bones).
+  // Spine1 shares its joint with Spine2, which takes the upper chest.
+  const segs = BONES.flatMap(([, at, , to, thick], index) =>
+    thick > 0
+      ? [{ index, a: new Vector3(...joints[at]), b: new Vector3(...joints[to ?? at]), r: thick * height }]
+      : [],
+  );
+  const ab = new Vector3(), ap = new Vector3(), v = new Vector3();
+  const segDist = (s: (typeof segs)[number], p: Vector3) => {
+    ab.subVectors(s.b, s.a);
+    const l2 = ab.lengthSq();
+    const t = l2 > 0 ? Math.min(1, Math.max(0, ap.subVectors(p, s.a).dot(ab) / l2)) : 0;
+    return v.copy(s.a).addScaledVector(ab, t).distanceTo(p);
+  };
+
+  const meshes: Mesh[] = [];
+  root.traverse((o) => {
+    const m = o as Mesh;
+    if (m.isMesh && !m.userData.editorOnly && m.geometry?.attributes.position) meshes.push(m);
+  });
+
+  const w = new Float32Array(segs.length);
+  const p = new Vector3();
+  for (const mesh of meshes) {
+    const local = new Matrix4().multiplyMatrices(inv, mesh.matrixWorld);
+    const geo = mesh.geometry.clone();
+    // Morph targets would need baking too; these static models don't use them.
+    geo.morphAttributes = {};
+    geo.applyMatrix4(local);
+    if (local.determinant() < 0) flipWinding(geo);
+    const pos = geo.attributes.position;
+    const idx = new Uint16Array(pos.count * 4);
+    const wts = new Float32Array(pos.count * 4);
+    for (let i = 0; i < pos.count; i++) {
+      p.fromBufferAttribute(pos, i);
+      for (let s = 0; s < segs.length; s++) {
+        const d = segDist(segs[s], p) / segs[s].r;
+        w[s] = 1 / (d * d * d * d + 1e-4);
+      }
+      // Four strongest bones.
+      let total = 0;
+      for (let k = 0; k < 4; k++) {
+        let bi = -1, bw = 0;
+        for (let s = 0; s < segs.length; s++) if (w[s] > bw) {
+          bw = w[s];
+          bi = s;
+        }
+        if (bi < 0) break;
+        idx[i * 4 + k] = segs[bi].index;
+        wts[i * 4 + k] = bw;
+        total += bw;
+        w[bi] = 0;
+      }
+      for (let k = 0; k < 4; k++) wts[i * 4 + k] /= total || 1;
+    }
+    geo.setAttribute("skinIndex", new BufferAttribute(idx, 4));
+    geo.setAttribute("skinWeight", new BufferAttribute(wts, 4));
+
+    const skinned = new SkinnedMesh(geo, mesh.material as Material | Material[]);
+    skinned.name = mesh.name;
+    skinned.castShadow = mesh.castShadow;
+    skinned.receiveShadow = mesh.receiveShadow;
+    skinned.frustumCulled = false;
+    skinned.userData[AUTO_RIG] = true;
+    root.add(skinned);
+    skinned.updateMatrixWorld(true);
+    skinned.bind(skeleton, skinned.matrixWorld);
+    mesh.parent?.remove(mesh);
+  }
+  return true;
+}
