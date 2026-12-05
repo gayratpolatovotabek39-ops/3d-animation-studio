@@ -2,12 +2,19 @@
 
 import { useRef } from "react";
 import { TransformControls } from "@react-three/drei";
+import { createPortal, useThree, type RootState } from "@react-three/fiber";
 import { MathUtils, type Object3D } from "three";
 import { useKeyHeld } from "@/hooks/useKeyHeld";
 import { autoKeyIfEnabled } from "@/lib/editorActions";
 import { useSceneStore } from "@/store/sceneStore";
 import { useSelectionStore } from "@/store/selectionStore";
 import type { Vec3 } from "@/types/scene";
+
+/** The canvas's own state, also when called from inside a portal. */
+function rootState(s: RootState): RootState {
+  while (s.previousRoot) s = s.previousRoot.getState();
+  return s;
+}
 
 type Snapshot = { position: Vec3; rotation: Vec3; scale: Vec3 };
 
@@ -29,6 +36,10 @@ export function TransformGizmo({ id, object }: TransformGizmoProps) {
   const setTransforming = useSelectionStore((s) => s.setTransforming);
   const updateTransform = useSceneStore((s) => s.updateTransform);
   const snap = useKeyHeld("Control");
+  // Inside an attach portal `scene` is the anchor group (and no orbit
+  // controls are known there): take both from the real root.
+  const scene = useThree((s) => rootState(s).scene);
+  const controls = useThree((s) => rootState(s).controls);
   // Start transforms of every selected object, taken when the drag begins.
   const start = useRef<Map<string, Snapshot> | null>(null);
 
@@ -63,7 +74,9 @@ export function TransformGizmo({ id, object }: TransformGizmoProps) {
     }
   };
 
-  return (
+  // The gizmo places itself in world space, so it lives at the scene root even
+  // when its object hangs inside an attach anchor (else it is moved twice).
+  return createPortal(
     <TransformControls
       object={object}
       mode={mode}
@@ -81,6 +94,9 @@ export function TransformGizmo({ id, object }: TransformGizmoProps) {
         setTimeout(() => setTransforming(false), 50);
       }}
       onObjectChange={onChange}
-    />
+    />,
+    scene,
+    // So dragging the gizmo pauses orbiting, as it does outside an anchor.
+    { controls },
   );
 }

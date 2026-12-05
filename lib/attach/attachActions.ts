@@ -5,7 +5,7 @@ import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
 import type { DropPose, HoldPose, SceneObject, ShowRange, Vec3 } from "@/types/scene";
-import { getObject3D, worldTransform } from "./registry";
+import { anchorMatrix, getObject3D, worldTransform } from "./registry";
 
 /**
  * Attaching objects to each other ("where") and showing them only for part
@@ -27,26 +27,60 @@ export function makesLoop(childId: string, parentId: string): boolean {
 
 /**
  * Attach `childId` to `parentId` (optionally to a bone). The child jumps onto
- * that spot; move it afterwards to set the offset.
+ * that spot; move it afterwards to set the offset. Lights stay where they
+ * were placed instead (their offset is measured from the spot).
  */
 export function attachTo(childId: string, parentId: string, bone: string | null = null) {
   const scene = useSceneStore.getState();
   const child = scene.objects[childId];
   if (!canLink(child) || !canLink(scene.objects[parentId]) || makesLoop(childId, parentId)) return false;
-  const zero: Vec3 = [0, 0, 0];
-  // A fresh attach (not just a bone change) starts right on the spot.
-  if (child.attach?.parentId !== parentId) scene.updateTransform(childId, { position: zero });
   // Keep how it follows (and its grab / drop frames) when only the bone changes.
   const same = child.attach?.parentId === parentId ? child.attach : null;
+  if (child.type === "light") {
+    // A light stays exactly where it was placed: its offset from the spot is
+    // measured so it keeps its world position (and aim) and moves on with it.
+    const local = offsetFromSpot(childId, parentId, bone, same?.follow ?? "all");
+    if (local) scene.updateTransform(childId, local);
+  } else if (!same) {
+    // A fresh attach (not just a bone change) starts right on the spot.
+    scene.updateTransform(childId, { position: [0, 0, 0] });
+  }
   scene.setAttach(childId, same ? { ...same, bone } : { parentId, bone });
   return true;
+}
+
+/**
+ * The object's current world pose expressed relative to a spot (parent bone
+ * or origin), i.e. the local transform that keeps it where it is now.
+ */
+function offsetFromSpot(
+  childId: string,
+  parentId: string,
+  bone: string | null,
+  follow: "all" | "position",
+): { position: Vec3; rotation: Vec3 } | null {
+  const child = getObject3D(childId);
+  const anchor = new Matrix4();
+  if (!child || !anchorMatrix(parentId, bone, anchor, follow)) return null;
+  child.updateWorldMatrix(true, false);
+  const local = anchor.invert().multiply(child.matrixWorld);
+  const p = new Vector3(), q = new Quaternion(), s = new Vector3();
+  local.decompose(p, q, s);
+  const e = new Euler().setFromQuaternion(q, "XYZ");
+  return { position: p.toArray() as Vec3, rotation: [e.x, e.y, e.z] };
 }
 
 /** Change how an attached object moves with its spot (keeps its offset). */
 export function setFollow(childId: string, follow: "all" | "position") {
   const scene = useSceneStore.getState();
   const a = scene.objects[childId]?.attach;
-  if (a) scene.setAttach(childId, { ...a, follow });
+  if (!a) return;
+  // A light keeps its place when the spot's turning stops (or starts) counting.
+  if (scene.objects[childId].type === "light") {
+    const local = offsetFromSpot(childId, a.parentId, a.bone, follow);
+    if (local) scene.updateTransform(childId, local);
+  }
+  scene.setAttach(childId, { ...a, follow });
 }
 
 /** Detach and leave the object where it is in the world. */
