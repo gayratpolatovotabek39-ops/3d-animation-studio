@@ -3,9 +3,11 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Line, Outlines } from "@react-three/drei";
-import { DoubleSide, FrontSide, type Group, type Light, type Mesh, type Object3D } from "three";
+import { DoubleSide, FrontSide, type BufferGeometry, type Group, type Light, type Mesh, type Object3D } from "three";
 import { useShallow } from "zustand/react/shallow";
-import { buildCutGeometry, cutterIds } from "@/lib/modeling/cuts";
+import { buildCutGeometry, cutterIds, shapeBaseGeometry } from "@/lib/modeling/cuts";
+import { deformGeometry, dropDeformCache, isIdentityDeform } from "@/lib/modeling/deform";
+import { useSculptHandlers } from "./SculptBrush";
 import { registerObject3D } from "@/lib/attach/registry";
 import { addPickedFace } from "@/lib/modeling/cutActions";
 import { useEditorStore } from "@/store/editorStore";
@@ -118,6 +120,22 @@ function useCutGeometry(obj: MeshObject) {
   return geometry;
 }
 
+/**
+ * The shape after its deform (taper, tilt, bumps, sculpt dabs), built on the
+ * cut shape or the plain one. Null = no deform.
+ */
+function useDeformGeometry(obj: MeshObject, cutGeometry: BufferGeometry | null) {
+  const deform = obj.deform;
+  const base = cutGeometry ?? (isEnvAsset(obj.geometry) ? null : shapeBaseGeometry(obj.geometry));
+  const geometry = useMemo(
+    () => (base && deform && !isIdentityDeform(deform) ? deformGeometry(base, deform, obj.id) : null),
+    [base, deform, obj.id],
+  );
+  useEffect(() => () => geometry?.dispose(), [geometry]);
+  useEffect(() => () => void dropDeformCache(obj.id), [obj.id]);
+  return geometry;
+}
+
 // Memoized: an object only re-renders when its own data or selection state changes.
 const SceneMesh = memo(function SceneMesh({ obj }: { obj: MeshObject }) {
   // Boolean selector → only the previously/newly selected objects re-render.
@@ -136,6 +154,9 @@ const SceneMesh = memo(function SceneMesh({ obj }: { obj: MeshObject }) {
     useEditorStore.getState().setFacePickFor(null);
   };
   const cutGeometry = useCutGeometry(obj);
+  const deformed = useDeformGeometry(obj, cutGeometry);
+  const shapeGeometry = deformed ?? cutGeometry;
+  const sculpt = useSculptHandlers(obj.id, mesh);
   // A cutter is a tool: drawn as a see-through wireframe, hidden in renders.
   const isCutter = useSceneStore((s) => cutterIds(s.objects).has(obj.id));
   useEffect(() => (mesh ? registerObject3D(obj.id, mesh) : undefined), [mesh, obj.id]);
@@ -157,9 +178,10 @@ const SceneMesh = memo(function SceneMesh({ obj }: { obj: MeshObject }) {
         castShadow={obj.castShadow && !isCutter}
         receiveShadow={obj.receiveShadow && !isCutter}
         onClick={onClick}
+        {...sculpt.handlers}
       >
-        {cutGeometry ? (
-          <primitive key={cutGeometry.uuid} object={cutGeometry} attach="geometry" dispose={null} />
+        {shapeGeometry ? (
+          <primitive key={shapeGeometry.uuid} object={shapeGeometry} attach="geometry" dispose={null} />
         ) : (
           <Geometry type={obj.geometry} />
         )}
@@ -169,9 +191,11 @@ const SceneMesh = memo(function SceneMesh({ obj }: { obj: MeshObject }) {
           <ObjectMaterial material={obj.material} vertexColors={isEnvAsset(obj.geometry)} />
         )}
         {selected && <SelectionOutline />}
+        {sculpt.cursor}
       </mesh>
       {obj.effect && mesh && <CharacterEffect kind={obj.effect} target={mesh} />}
-      {active && obj.visible && mesh && <TransformGizmo id={obj.id} object={mesh} />}
+      {/* The sculpt brush owns the left mouse button: no gizmo to grab by mistake. */}
+      {active && obj.visible && mesh && !sculpt.active && <TransformGizmo id={obj.id} object={mesh} />}
     </>
   );
 });

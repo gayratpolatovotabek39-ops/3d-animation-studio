@@ -16,11 +16,14 @@ import { useAssetStore } from "@/store/assetStore";
 import { useRigStore } from "@/store/rigStore";
 import { useChainStore } from "@/store/chainStore";
 import { driveChains } from "@/lib/animation/boneChains";
+import { poseFingers, resetFingers } from "@/lib/animation/fingers";
+import { applyLook, lookPoseAt, resetLook, setHeadHeight } from "@/lib/animation/lookAt";
+import { useShallow } from "zustand/react/shallow";
 import { RigMarkers } from "@/components/rig/RigMarkers";
 import { useEditorStore } from "@/store/editorStore";
 import { useIsActive, useIsSelected } from "@/store/selectionStore";
 import { useSelectOnClick } from "./selectOnClick";
-import type { ClipStrip, ModelAsset, ModelObject } from "@/types/scene";
+import type { ClipStrip, ModelAsset, ModelObject, SceneObject } from "@/types/scene";
 import { CharacterEffect } from "./CharacterEffect";
 import { TransformGizmo } from "./TransformGizmo";
 
@@ -45,7 +48,31 @@ class ModelErrorBoundary extends Component<{ children: ReactNode }, { failed: bo
 }
 
 /** Plays the object's animation strips at the current timeline frame. */
-function useStripAnimation(root: Object3D, loaded: LoadedModel, obj: ModelObject, rigging: boolean, restClip?: string) {
+const NO_OBJECTS: SceneObject[] = [];
+
+/** Objects the character may look at: its look targets, and other characters when it looks at whoever is near. */
+function useLookTargets(obj: ModelObject): SceneObject[] {
+  const look = obj.look;
+  return useSceneStore(
+    useShallow((s) => {
+      if (!look?.enabled) return NO_OBJECTS;
+      const ids = new Set(look.keys.map((k) => k.targetId).filter(Boolean));
+      return s.order
+        .map((id) => s.objects[id])
+        .filter((o) => o && o.id !== obj.id && (ids.has(o.id) || (look.autoNearby && o.type === "model")));
+    }),
+  );
+}
+
+function useStripAnimation(
+  root: Object3D,
+  loaded: LoadedModel,
+  obj: ModelObject,
+  rigging: boolean,
+  restClip: string | undefined,
+  lookTargets: SceneObject[],
+  headH: number,
+) {
   const frame = useEditorStore((s) => s.currentFrame);
   const fps = useEditorStore((s) => s.fps);
   const invalidate = useThree((s) => s.invalidate);
@@ -95,13 +122,23 @@ function useStripAnimation(root: Object3D, loaded: LoadedModel, obj: ModelObject
         }
       }
     }
+    // Fingers back to rest first: bones no clip moves would otherwise keep the last bend.
+    resetFingers(root, loaded.fingers);
+    resetLook(root, loaded.look);
     mixer.update(0);
+    // ✋ Fist / spread / thumb on top of the animation.
+    if (!rigging) poseFingers(root, loaded.fingers, obj.fingers);
     for (const [node, c] of carry) {
       const bone = root.getObjectByName(node);
       if (bone) bone.position.add(c);
     }
+    // 👀 Head, neck and eyes turn towards what the character looks at.
+    if (!rigging && loaded.look && obj.look?.enabled) {
+      const pose = lookPoseAt(obj, lookTargets, frame, fps, headH);
+      if (pose) applyLook(root, loaded.look, pose);
+    }
     invalidate();
-  }, [mixer, root, loaded, motions, obj.strips, obj.path, frame, fps, invalidate, rigging, restClip]);
+  }, [mixer, root, loaded, motions, obj, frame, fps, invalidate, rigging, restClip, lookTargets, headH]);
 }
 
 /** Wings, tails…: the user's extra bone chains flap / sway / swing on top of the animation. */
@@ -215,7 +252,14 @@ function ModelContent({ asset, obj, selected }: { asset: ModelAsset; obj: ModelO
   const drawingChain = useChainStore((s) => s.objectId === obj.id);
   // Bone setup and drawing a bone chain both show the model in its rest pose.
   const restPose = rigging || drawingChain;
-  useStripAnimation(root, loaded, obj, restPose, asset.restClip);
+  // Head height in the object's space (for looking from the eyes, and for others looking at this face).
+  const headH = loaded.look ? loaded.look.headY * asset.baseScale + (asset.groundOffset ?? 0) : 1.5;
+  useEffect(() => {
+    setHeadHeight(obj.id, loaded.look ? headH : null);
+    return () => setHeadHeight(obj.id, null);
+  }, [obj.id, loaded.look, headH]);
+  const lookTargets = useLookTargets(obj);
+  useStripAnimation(root, loaded, obj, restPose, asset.restClip, lookTargets, headH);
   useBoneChains(root, loaded, obj, asset, restPose);
   useWheels(root, obj, asset);
   useCloth(root, obj);

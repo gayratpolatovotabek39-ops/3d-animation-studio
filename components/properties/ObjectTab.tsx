@@ -7,6 +7,7 @@ import { MathUtils } from "three";
 import { NumberField } from "@/components/ui/NumberField";
 import { Checkbox, Section } from "@/components/ui/Section";
 import { CutSection } from "./CutSection";
+import { DeformSection } from "./DeformSection";
 import { AttachPlacement, HoldControls, ParentPicker, ShowRangeControls, SpotPicker } from "@/components/nodes/AttachControls";
 import { EffectsSection } from "./EffectsSection";
 import { PhysicsSection } from "./PhysicsSection";
@@ -473,6 +474,8 @@ export function ObjectTab({ obj }: { obj: SceneObject }) {
           />
         )}
       </Section>
+
+      {obj.type === "mesh" && <DeformSection obj={obj} />}
 
       {obj.type === "mesh" && <CutSection obj={obj} />}
 

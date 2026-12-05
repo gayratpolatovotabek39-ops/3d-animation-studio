@@ -204,6 +204,8 @@ interface BaseObject {
    * boxes, bridges) instead of through it. Static physics bodies count too.
    */
   solid?: boolean;
+  /** Outliner folder it sits in (id from WorldSettings.folders); absent/null = top level. */
+  folder?: string | null;
 }
 
 export type Easing = "linear" | "ease" | "constant";
@@ -265,6 +267,63 @@ export interface MeshObject extends BaseObject {
   receiveShadow: boolean;
   /** Cuts and carves, applied in order (absent = the plain shape). */
   cuts?: ShapeCut[];
+  /** Shape deform (taper, tilt, twist, bend, inflate, bumpy surface, sculpt dabs), after the cuts. */
+  deform?: ShapeDeform | null;
+}
+
+/**
+ * Non-destructive shape changes (like Blender's Simple Deform / Cast /
+ * Displace modifiers and sculpt brushes), in the shape's own space with Y up.
+ * Every value 0 = unchanged.
+ */
+export interface ShapeDeform {
+  /** Detail: the shape is split into about this many pieces per side before bending (1–48). */
+  segments: number;
+  /** −1…1: the top gets narrower (+) or wider (−); 1 = a point. */
+  taper: number;
+  /** −1…1: the middle bulges out (+) like a barrel, or pinches in (−) like an hourglass. */
+  bulge: number;
+  /** Degrees the top leans over towards +X / +Z (Blender: shear). */
+  tiltX: number;
+  tiltZ: number;
+  /** Degrees the top is twisted around the up axis. */
+  twist: number;
+  /** Degrees the whole shape bends over towards +X. */
+  bend: number;
+  /** −1…1: puffs the shape towards a ball (+), or pulls the corners out (−). */
+  inflate: number;
+  /** Bumpy surface: height of the bumps (shape units), how small they are, and their pattern. */
+  noise: number;
+  noiseScale: number;
+  seed: number;
+  /** Smooth shading (soft surface) instead of flat faces. */
+  smooth: boolean;
+  /** Sculpt brush dabs, in order. */
+  stamps: SculptStamp[];
+}
+
+/**
+ * One sculpt brush dab, in the shape's own space:
+ * - up / down: push the surface out / in along the dab's normal
+ * - flat: pull it onto the dab's plane (flattens bumps)
+ */
+export interface SculptStamp {
+  p: Vec3;
+  n: Vec3;
+  r: number;
+  /** Strength (shape units for up / down, 0–1 for flat). */
+  a: number;
+  mode: "up" | "down" | "flat";
+}
+
+/** ✋ Finger pose on a character, 0 = rest. */
+export interface FingerPose {
+  /** 0–1: open hand → fist. */
+  curl: number;
+  /** −1…1: fingers together (−) or spread wide (+). */
+  spread: number;
+  /** 0–1: thumb folds over the palm. */
+  thumb: number;
 }
 
 export interface LightObject extends BaseObject {
@@ -316,6 +375,8 @@ export interface ModelAsset {
   vehicle?: "car" | "bike";
   /** Extra bone chains drawn by the user (wings, tail, ears…), with their secondary motion. */
   boneChains?: BoneChain[];
+  /** Add finger bones to hands that have none (default on; false = leave the hands as they are). */
+  fingerBones?: boolean;
 }
 
 /**
@@ -402,6 +463,10 @@ export interface ModelObject extends BaseObject {
   strips: ClipStrip[];
   /** Cloth physics for some of its parts (absent = none). */
   cloth?: ClothSettings | null;
+  /** Finger pose (fist, spread, thumb); absent = rest. */
+  fingers?: FingerPose | null;
+  /** 👀 Head, neck and eyes turn towards where the character looks (absent = off). */
+  look?: LookSettings | null;
 }
 
 /**
@@ -537,4 +602,43 @@ export interface WorldSettings {
   bloom?: BloomSettings;
   /** Node editor: where each object's node sits (pixels), by object id. */
   nodeLayout?: Record<string, [number, number]>;
+  /** Outliner folders (Blender: collections), in display order. */
+  folders?: OutlinerFolder[];
+}
+
+/** An Outliner folder (Blender: collection). Objects point to it with `folder`. */
+export interface OutlinerFolder {
+  id: string;
+  name: string;
+  /** Expanded in the Outliner. */
+  open: boolean;
+}
+
+/**
+ * "From this frame, look at …" for a character's head and eyes.
+ * targetId null = look where it is going (ahead on its path, or straight ahead).
+ */
+export interface LookKey {
+  id: string;
+  frame: number;
+  targetId: string | null;
+}
+
+/** 👀 Procedural head / eye tracking on top of the character's animation. */
+export interface LookSettings {
+  enabled: boolean;
+  keys: LookKey[];
+  /** 0–1: how much of the turn the head makes (the eyes do the rest). */
+  strength: number;
+  /** Seconds the head needs to settle on a new direction (0.1 quick … 1 slow). */
+  smoothing: number;
+  /** Most the head turns left / right and up / down (degrees); beyond that only the eyes follow. */
+  maxYaw: number;
+  maxPitch: number;
+  /** Move the eye bones too (models with LeftEye / RightEye). */
+  eyes: boolean;
+  /** 0–1: small natural glances and head drift while nothing else is looked at. */
+  life: number;
+  /** While standing still, look at the nearest character in front (talking). */
+  autoNearby: boolean;
 }

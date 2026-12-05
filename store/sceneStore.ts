@@ -21,6 +21,10 @@ import type {
   Vec3,
   WorldSettings,
   ClothSettings,
+  FingerPose,
+  LookSettings,
+  OutlinerFolder,
+  ShapeDeform,
 } from "@/types/scene";
 
 export interface TransformPatch {
@@ -70,6 +74,18 @@ interface SceneState {
   setStrips: (id: string, strips: ClipStrip[]) => void;
   setModelShadows: (id: string, flags: ShadowFlags) => void;
   setCloth: (id: string, cloth: ClothSettings | null) => void;
+  /** Model-only: finger pose (null = rest). */
+  setFingers: (id: string, fingers: FingerPose | null) => void;
+  /** Model-only: head / eye tracking (null = off). */
+  setLook: (id: string, look: LookSettings | null) => void;
+  /** Mesh-only: shape deform (null = none). */
+  setDeform: (id: string, deform: ShapeDeform | null) => void;
+  /** Outliner folders (the list itself; objects point to them with `folder`). */
+  setFolders: (folders: OutlinerFolder[]) => void;
+  /** Put objects into a folder (null = top level). */
+  moveToFolder: (ids: string[], folder: string | null) => void;
+  /** Remove a folder; its objects go to the top level. */
+  removeFolder: (folderId: string) => void;
   /** Camera-only: lens (fov) and aim keys. */
   updateCamera: (id: string, patch: Partial<Pick<CameraObject, "fov" | "aims">>) => void;
   /** Set or clear an object's trajectory. */
@@ -219,6 +235,23 @@ export const useSceneStore = create<SceneState>()((set) => ({
 
   setModelShadows: (id, flags) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, ...flags })))),
   setCloth: (id, cloth) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, cloth })))),
+  setFingers: (id, fingers) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, fingers })))),
+  setLook: (id, look) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, look })))),
+  setDeform: (id, deform) => set((s) => patchObject(s, id, onlyMesh((obj) => ({ ...obj, deform })))),
+
+  setFolders: (folders) => set((s) => ({ world: { ...s.world, folders } })),
+  moveToFolder: (ids, folder) =>
+    set((s) => {
+      const objects = { ...s.objects };
+      for (const id of ids) if (objects[id] && (objects[id].folder ?? null) !== folder) objects[id] = { ...objects[id], folder };
+      return { objects };
+    }),
+  removeFolder: (folderId) =>
+    set((s) => {
+      const objects = { ...s.objects };
+      for (const [id, o] of Object.entries(objects)) if (o.folder === folderId) objects[id] = { ...o, folder: null };
+      return { objects, world: { ...s.world, folders: (s.world.folders ?? []).filter((f) => f.id !== folderId) } };
+    }),
 
   setKeyframes: (id, keyframes) => set((s) => patchObject(s, id, (obj) => ({ ...obj, keyframes }))),
 

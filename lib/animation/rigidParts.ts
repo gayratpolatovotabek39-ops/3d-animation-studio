@@ -126,9 +126,13 @@ export function rigidifyHeldItems(root: Object3D): number {
         }
         // Mostly this hand's, and most of it sticks out beyond the forearm: a held item.
         if (armW < allW * 0.3 || far < verts.length * 0.5) continue;
+        // Marked, so finger bones added later leave the held item on the hand.
+        const rigid = (mesh.geometry.userData.rigidVerts as Uint8Array | undefined) ?? new Uint8Array(piece.length);
+        mesh.geometry.userData.rigidVerts = rigid;
         for (const i of verts) {
           skinIndex.setXYZW(i, s.h, 0, 0, 0);
           skinWeight.setXYZW(i, 1, 0, 0, 0);
+          rigid[i] = 1;
         }
         changed = true;
         fixed++;

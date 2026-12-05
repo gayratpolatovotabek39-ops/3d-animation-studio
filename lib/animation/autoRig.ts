@@ -389,8 +389,15 @@ function rigidPieces(
   }
 }
 
-/** Drop the triangles whose corners belong to body parts that don't touch. */
-function cutBridges(geo: BufferGeometry, rep: Int32Array, dom: Int32Array, nearM: Uint8Array, S: number) {
+/**
+ * Drop the triangles that join body parts far apart in the skeleton (a hand
+ * fused to the thigh, a forearm to the ribs): `farM` marks those pairs.
+ * Parts one or two bones apart (arm ↔ chest, thigh ↔ thigh, neck ↔ shoulder)
+ * keep their triangles: cutting those left the body full of small holes on
+ * bulky models (armour, monsters). When cutting would remove more than a
+ * small share of the mesh, it is a bulky model, not a fused statue: keep it whole.
+ */
+function cutBridges(geo: BufferGeometry, rep: Int32Array, dom: Int32Array, farM: Uint8Array, S: number) {
   const count = geo.attributes.position.count;
   const src = geo.index ? geo.index.array : Array.from({ length: count - (count % 3) }, (_, i) => i);
   const kept: number[] = [];
@@ -402,11 +409,12 @@ function cutBridges(geo: BufferGeometry, rep: Int32Array, dom: Int32Array, nearM
     const end = Math.min(src.length, g.start + g.count);
     for (let t = g.start; t + 2 < end; t += 3) {
       const a = dom[rep[src[t]]], b = dom[rep[src[t + 1]]], c = dom[rep[src[t + 2]]];
-      if (nearM[a * S + b] && nearM[b * S + c] && nearM[a * S + c]) kept.push(src[t], src[t + 1], src[t + 2]);
+      if (!farM[a * S + b] && !farM[b * S + c] && !farM[a * S + c]) kept.push(src[t], src[t + 1], src[t + 2]);
     }
     newGroups.push({ start, count: kept.length - start, materialIndex: g.materialIndex ?? 0 });
   }
-  if (kept.length === src.length) return;
+  const dropped = src.length - kept.length;
+  if (dropped === 0 || dropped > src.length * MAX_CUT_SHARE) return;
   geo.setIndex(kept);
   if (geo.groups.length) {
     geo.clearGroups();
@@ -419,6 +427,11 @@ function cutBridges(geo: BufferGeometry, rep: Int32Array, dom: Int32Array, nearM
  * Meshes are moved straight under `root` with their geometry baked in root
  * space. Does nothing when the model already has its own skeleton.
  */
+/** Most of the mesh a bridge cut may remove (more = a bulky model: keep it whole). */
+const MAX_CUT_SHARE = 0.015;
+/** Bones this many steps apart (or more) in the skeleton count as unrelated parts. */
+const FAR_HOPS = 3;
+
 /** Let the browser draw a frame and handle input between heavy steps. */
 const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -503,6 +516,21 @@ function* autoRigSteps(root: Object3D, joints: RigJoints): Generator<void, boole
   const S = segs.length;
   const nearM = new Uint8Array(S * S);
   near.forEach((set, i) => set.forEach((j) => (nearM[i * S + j] = 1)));
+  // Steps between every two weighted bones along the skeleton (breadth-first).
+  const farM = new Uint8Array(S * S);
+  for (let i = 0; i < S; i++) {
+    const dist = new Array<number>(S).fill(Infinity);
+    dist[i] = 0;
+    const queue = [i];
+    while (queue.length) {
+      const x = queue.shift()!;
+      for (const y of near[x]) if (dist[y] === Infinity) {
+        dist[y] = dist[x] + 1;
+        queue.push(y);
+      }
+    }
+    for (let j = 0; j < S; j++) farM[i * S + j] = dist[j] >= FAR_HOPS ? 1 : 0;
+  }
   // The same as flat lists (CSR), for the hot loops.
   const nearStart = new Int32Array(S + 1);
   near.forEach((set, i) => (nearStart[i + 1] = nearStart[i] + set.size));
@@ -603,10 +631,10 @@ function* autoRigSteps(root: Object3D, joints: RigJoints): Generator<void, boole
     //    one solid piece: every vertex gets the piece's average weights.
     rigidPieces(W, S, count, adj, adjStart, geo, rep, height * 0.16);
 
-    // A statue's hand fused to its thigh (or an arm to the ribs) has triangles
+    // A statue's hand fused to its thigh (or a forearm to the ribs) has triangles
     // joining the two: when the arm swings they stretch into long webs. Cut
-    // them, like a rigger separating the hand from the leg.
-    cutBridges(geo, rep, dom, nearM, S);
+    // them, like a rigger separating the hand from the leg (only a few, see cutBridges).
+    cutBridges(geo, rep, dom, farM, S);
 
     // 4. Four strongest bones per vertex.
     const idx = new Uint16Array(pos.count * 4);

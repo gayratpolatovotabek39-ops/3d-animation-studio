@@ -11,6 +11,8 @@ import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { RigSection } from "@/components/rig/RigSection";
 import { ChainSection } from "@/components/rig/ChainSection";
+import { FingerSection } from "@/components/rig/FingerSection";
+import { LookSection } from "@/components/rig/LookSection";
 import { ClothSection } from "./ClothSection";
 import { useSceneStore } from "@/store/sceneStore";
 import type { ModelObject } from "@/types/scene";
@@ -186,6 +188,9 @@ export function AnimationTab({ obj }: { obj: ModelObject }) {
       </Section>
 
       <ChainSection obj={obj} asset={asset} />
+
+      <FingerSection obj={obj} asset={asset} />
+      <LookSection obj={obj} asset={asset} />
 
       <ClothSection obj={obj} asset={asset} />
 

@@ -1,6 +1,7 @@
 import {
   BoxGeometry,
   BufferGeometry,
+  PlaneGeometry,
   ConeGeometry,
   CylinderGeometry,
   Euler,
@@ -49,6 +50,16 @@ function basicGeometry(type: PrimitiveType): BufferGeometry | null {
     default:
       return null;
   }
+}
+
+const shapeBases = new Map<PrimitiveType, BufferGeometry | null>();
+/**
+ * The plain shape as a shared geometry (never disposed), for the deform step
+ * when the shape has no cuts. Null for environment assets.
+ */
+export function shapeBaseGeometry(type: PrimitiveType): BufferGeometry | null {
+  if (!shapeBases.has(type)) shapeBases.set(type, type === "plane" ? new PlaneGeometry(1, 1, 1, 1) : basicGeometry(type));
+  return shapeBases.get(type) ?? null;
 }
 
 const OPS: Record<BooleanOp, CSGOperation> = {

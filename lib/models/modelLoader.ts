@@ -7,6 +7,8 @@ import { rigWheels } from "@/lib/models/vehicleRig";
 import { applyAutoRigAsync, estimateJoints, hasOwnSkeleton, rigKey, type RigJoints } from "@/lib/animation/autoRig";
 import { applyBoneChains, chainsKey, type ChainRig } from "@/lib/animation/boneChains";
 import { rigidifyHeldItems } from "@/lib/animation/rigidParts";
+import { applyFingerBones, NO_FINGERS, type FingerRig } from "@/lib/animation/fingers";
+import { findLookRig, type LookRig } from "@/lib/animation/lookAt";
 import type { ClipInfo, ModelAsset, ModelFormat, ModelSource } from "@/types/scene";
 
 /**
@@ -30,6 +32,10 @@ export interface LoadedModel {
   rig: RigData;
   /** Extra bone chains (wings, tails) drawn by the user, for the motion driver. */
   chains: ChainRig[];
+  /** Finger bones of each hand (the model's own or added), for the finger pose controls. */
+  fingers: FingerRig;
+  /** Head, neck, chest and eye bones for the look-at system (null: no head bone). */
+  look: LookRig | null;
 }
 
 /** FBX files often carry an extra empty "Take 001": skip clips with no motion. */
@@ -91,7 +97,7 @@ const parseOnce = (source: ModelSource) => {
 /** Parse (once) the model and all its animation files. Use with React `use()`. */
 export function loadModelAsset(asset: ModelAsset): Promise<LoadedModel> {
   const joints = asset.autoRig as RigJoints | undefined;
-  const key = `${asset.id}:${asset.sources.length}:${rigKey(joints)}:${asset.vehicle ?? ""}:${chainsKey(asset.boneChains)}`;
+  const key = `${asset.id}:${asset.sources.length}:${rigKey(joints)}:${asset.vehicle ?? ""}:${chainsKey(asset.boneChains)}:${asset.fingerBones === false ? 0 : 1}`;
   let p = cache.get(key);
   if (!p) {
     p = Promise.all(asset.sources.map(parseOnce)).then(async (parsed) => {
@@ -105,6 +111,22 @@ export function loadModelAsset(asset: ModelAsset): Promise<LoadedModel> {
       } catch (e) {
         console.warn("Held item check failed", e);
       }
+      // Hands without fingers get finger bones (not cars, trees…: they have no hand bones).
+      let fingers: FingerRig = NO_FINGERS;
+      if (!asset.vehicle)
+        try {
+          fingers = applyFingerBones(scene, asset.fingerBones !== false);
+        } catch (e) {
+          console.warn("Finger bones failed", e);
+        }
+      // 👀 Head / neck / eyes for looking at things.
+      let look: LookRig | null = null;
+      if (!asset.vehicle)
+        try {
+          look = findLookRig(scene);
+        } catch (e) {
+          console.warn("Look bones failed", e);
+        }
       // Wings, tails… drawn by the user get their own bones.
       let chains: ChainRig[] = [];
       try {
@@ -131,7 +153,7 @@ export function loadModelAsset(asset: ModelAsset): Promise<LoadedModel> {
         const other = sameRig ? null : retargetClip(clip, captureRig(parsed[info.source].scene), rig);
         clips.set(info.name, other ?? byName);
       }
-      return { scene, clips, rig, chains };
+      return { scene, clips, rig, chains, fingers, look };
     });
     cache.set(key, p);
   } else for (const s of asset.sources) handoff.delete(s.src); // already loaded: nothing to hand over
