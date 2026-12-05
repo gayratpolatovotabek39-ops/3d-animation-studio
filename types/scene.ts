@@ -148,12 +148,36 @@ export interface Keyframe {
   fromPhysics?: boolean;
 }
 
+export type CutAxis = "x" | "y" | "z";
+export type BooleanOp = "subtract" | "union" | "intersect";
+
+/**
+ * A non-destructive modelling step on a basic shape, like a Blender modifier.
+ * Steps run in order; the cut faces are filled, so the shape stays solid.
+ * - slice:   cut the shape with a flat plane across an axis and drop one side
+ *            (in the shape's own space: offset 0 = through the middle).
+ * - boolean: carve with another mesh object (the "cutter"), join it, or keep only
+ *            the overlap. The cutter is shown as a wireframe and not rendered.
+ */
+export type ShapeCut =
+  | { id: string; kind: "slice"; axis: CutAxis; offset: number; /** Keep the + side instead of the − side. */ flip: boolean }
+  | {
+      id: string;
+      kind: "boolean";
+      op: BooleanOp;
+      targetId: string;
+      /** The cutter was made for this step, so removing the step deletes it too. */
+      own?: boolean;
+    };
+
 export interface MeshObject extends BaseObject {
   type: "mesh";
   geometry: PrimitiveType;
   material: MaterialProps;
   castShadow: boolean;
   receiveShadow: boolean;
+  /** Cuts and carves, applied in order (absent = the plain shape). */
+  cuts?: ShapeCut[];
 }
 
 export interface LightObject extends BaseObject {

@@ -74,7 +74,7 @@ export function scatterEnvAsset(type: EnvAssetType, count: number, radius: numbe
   }
 }
 
-function newId() {
+export function newId() {
   return `obj-${crypto.randomUUID().slice(0, 8)}`;
 }
 

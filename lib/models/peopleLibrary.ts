@@ -10,13 +10,16 @@ import { createUrlModelAsset } from "./modelLoader";
 export interface PersonDef {
   id: string;
   name: string;
-  group: "own" | "lowpoly" | "chars";
+  group: "own" | "lowpoly" | "chars" | "extra";
+  /** Height in metres (default 1.75). */
+  height?: number;
 }
 
 export const PEOPLE_GROUPS: { id: PersonDef["group"]; title: string }[] = [
   { id: "own", title: "Channel characters" },
   { id: "lowpoly", title: "Low-poly people" },
   { id: "chars", title: "Realistic (Mixamo)" },
+  { id: "extra", title: "Cartoon" },
 ];
 
 export const PEOPLE: PersonDef[] = [
@@ -44,17 +47,19 @@ export const PEOPLE: PersonDef[] = [
   { id: "claire", name: "Claire", group: "chars" },
   { id: "remy", name: "Remy", group: "chars" },
   { id: "brute", name: "Brute", group: "chars" },
+  { id: "star_boy", name: "Star boy", group: "extra", height: 1.3 },
+  { id: "junkrat", name: "Junkrat", group: "extra", height: 1.9 },
 ];
 
 const base = (p: PersonDef) => `models/people/${p.group}/${p.id}`;
 export const personThumb = (p: PersonDef) => `${base(p)}.png`;
 
-/** Add a person (loads its asset the first time), scaled to 1.75 m. */
+/** Add a person (loads its asset the first time), scaled to its height (1.75 m by default). */
 export async function addPerson(p: PersonDef) {
   const assetId = `person:${p.id}`;
   const store = useAssetStore.getState();
   if (!store.models[assetId]) {
-    store.putModel(await createUrlModelAsset(assetId, p.name, `${base(p)}.glb`, 1.75));
+    store.putModel(await createUrlModelAsset(assetId, p.name, `${base(p)}.glb`, p.height ?? 1.75));
   }
   addModelInstance(assetId);
 }

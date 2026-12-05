@@ -27,6 +27,7 @@ import { LibrarySection } from "./LibrarySection";
 import { MotionsSection } from "./MotionsSection";
 import { PeopleSection } from "./PeopleSection";
 import { ScenarioSection } from "./ScenarioSection";
+import { PropsSection } from "./PropsSection";
 import { VehiclesSection } from "./VehiclesSection";
 import { createModelAsset, MODEL_ACCEPT } from "@/lib/models/modelLoader";
 import { useAssetStore } from "@/store/assetStore";
@@ -252,6 +253,7 @@ export function LibraryPanel() {
         <ModelAnimations />
         <PeopleSection />
         <VehiclesSection />
+        <PropsSection />
         {categories.map((cat) => (
           <LibrarySection key={cat.title} title={cat.title}>
             <div className="grid grid-cols-3 gap-1.5">

@@ -14,6 +14,7 @@ import type {
   MeshObject,
   PhysicsProps,
   SceneObject,
+  ShapeCut,
   Trajectory,
   Vec3,
   WorldSettings,
@@ -50,6 +51,8 @@ interface SceneState {
   /** Replace the whole material (used when applying presets). */
   setMaterial: (id: string, material: MaterialProps) => void;
   setShadowFlags: (id: string, flags: ShadowFlags) => void;
+  /** Replace the cut/carve steps (empty list = plain shape). */
+  setCuts: (id: string, cuts: ShapeCut[]) => void;
 
   // Light-only
   updateLight: (id: string, patch: Partial<LightProps>) => void;
@@ -165,6 +168,8 @@ export const useSceneStore = create<SceneState>()((set) => ({
   setMaterial: (id, material) => set((s) => patchObject(s, id, onlyMesh((obj) => ({ ...obj, material })))),
 
   setShadowFlags: (id, flags) => set((s) => patchObject(s, id, onlyMesh((obj) => ({ ...obj, ...flags })))),
+
+  setCuts: (id, cuts) => set((s) => patchObject(s, id, onlyMesh((obj) => ({ ...obj, cuts })))),
 
   updateLight: (id, patch) =>
     set((s) => patchObject(s, id, onlyLight((obj) => ({ ...obj, light: { ...obj.light, ...patch } })))),

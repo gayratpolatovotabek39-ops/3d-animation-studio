@@ -10,7 +10,7 @@ import { createUrlModelAsset } from "./modelLoader";
 export interface VehicleDef {
   id: string;
   name: string;
-  group: "cars" | "bikes";
+  group: "cars" | "bikes" | "aircraft";
   /** Real length in metres. */
   length: number;
 }
@@ -18,6 +18,7 @@ export interface VehicleDef {
 export const VEHICLE_GROUPS: { id: VehicleDef["group"]; title: string }[] = [
   { id: "cars", title: "Cars" },
   { id: "bikes", title: "Motorcycles" },
+  { id: "aircraft", title: "Aircraft" },
 ];
 
 export const VEHICLES: VehicleDef[] = [
@@ -26,6 +27,10 @@ export const VEHICLES: VehicleDef[] = [
   { id: "datsun_240k_gt", name: "Datsun 240K", group: "cars", length: 4.46 },
   { id: "gmc_motorhome", name: "GMC Motorhome", group: "cars", length: 7.9 },
   { id: "cyberpunk_bike", name: "Cyber Bike", group: "bikes", length: 2.4 },
+  { id: "fighter_jet", name: "Fighter Jet", group: "aircraft", length: 16 },
+  { id: "ww1_plane", name: "WW1 Plane", group: "aircraft", length: 7 },
+  { id: "airbus_a340", name: "Airbus A340", group: "aircraft", length: 63.7 },
+  { id: "sky_ship", name: "Sky Ship", group: "aircraft", length: 12 },
 ];
 
 export const vehicleThumb = (v: VehicleDef) => `models/vehicles/${v.id}.png`;

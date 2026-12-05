@@ -1,9 +1,11 @@
 "use client";
 
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Line, Outlines } from "@react-three/drei";
 import { DoubleSide, FrontSide, type Group, type Light, type Mesh, type Object3D } from "three";
+import { useShallow } from "zustand/react/shallow";
+import { buildCutGeometry, cutterIds } from "@/lib/modeling/cuts";
 import { getEnvGeometry, isEnvAsset } from "@/lib/assets/environment";
 import { sampleLightEffect } from "@/lib/lights";
 import { registerEffectTicker, renderState } from "@/lib/render/renderClock";
@@ -84,6 +86,31 @@ function ObjectMaterial({ material: m, vertexColors = false }: { material: Mater
   );
 }
 
+const NO_CUTTERS: never[] = [];
+
+/**
+ * The shape with its cuts and carves applied (null = plain shape). Rebuilt
+ * when the cuts change, or, for carves, when this object or a cutter moves.
+ */
+function useCutGeometry(obj: MeshObject) {
+  const cuts = obj.cuts;
+  const cutters = useSceneStore(
+    useShallow((s) => (cuts?.length ? cuts.map((c) => (c.kind === "boolean" ? (s.objects[c.targetId] ?? null) : null)) : NO_CUTTERS)),
+  );
+  const carves = cutters.some(Boolean);
+  // Only carves depend on where this object is; slices are in its own space.
+  const position = carves ? obj.position : null;
+  const rotation = carves ? obj.rotation : null;
+  const scale = carves ? obj.scale : null;
+  const geometry = useMemo(
+    () => (cuts?.length ? buildCutGeometry(obj, cutters) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- obj's other fields don't affect the shape
+    [obj.geometry, cuts, cutters, position, rotation, scale],
+  );
+  useEffect(() => () => geometry?.dispose(), [geometry]);
+  return geometry;
+}
+
 // Memoized: an object only re-renders when its own data or selection state changes.
 const SceneMesh = memo(function SceneMesh({ obj }: { obj: MeshObject }) {
   // Boolean selector → only the previously/newly selected objects re-render.
@@ -91,23 +118,38 @@ const SceneMesh = memo(function SceneMesh({ obj }: { obj: MeshObject }) {
   const active = useIsActive(obj.id);
   const [mesh, setMesh] = useState<Mesh | null>(null);
   const onClick = useSelectOnClick(obj.id, obj.visible);
+  const cutGeometry = useCutGeometry(obj);
+  // A cutter is a tool: drawn as a see-through wireframe, hidden in renders.
+  const isCutter = useSceneStore((s) => cutterIds(s.objects).has(obj.id));
 
   return (
     <>
       <mesh
         ref={setMesh}
         name={obj.name}
-        userData={{ objectId: obj.id, ...(PLANT_KIND[obj.geometry] ? { plant: PLANT_KIND[obj.geometry] } : {}) }}
+        userData={{
+          objectId: obj.id,
+          ...(PLANT_KIND[obj.geometry] ? { plant: PLANT_KIND[obj.geometry] } : {}),
+          ...(isCutter ? { editorOnly: true } : {}),
+        }}
         position={obj.position}
         rotation={obj.rotation}
         scale={obj.scale}
         visible={obj.visible}
-        castShadow={obj.castShadow}
-        receiveShadow={obj.receiveShadow}
+        castShadow={obj.castShadow && !isCutter}
+        receiveShadow={obj.receiveShadow && !isCutter}
         onClick={onClick}
       >
-        <Geometry type={obj.geometry} />
-        <ObjectMaterial material={obj.material} vertexColors={isEnvAsset(obj.geometry)} />
+        {cutGeometry ? (
+          <primitive key={cutGeometry.uuid} object={cutGeometry} attach="geometry" dispose={null} />
+        ) : (
+          <Geometry type={obj.geometry} />
+        )}
+        {isCutter ? (
+          <meshBasicMaterial color="#7fd1ff" wireframe transparent opacity={0.45} depthWrite={false} toneMapped={false} />
+        ) : (
+          <ObjectMaterial material={obj.material} vertexColors={isEnvAsset(obj.geometry)} />
+        )}
         {selected && <SelectionOutline />}
       </mesh>
       {obj.effect && mesh && <CharacterEffect kind={obj.effect} target={mesh} />}
