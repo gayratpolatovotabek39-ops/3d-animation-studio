@@ -29,7 +29,7 @@ export const TREE_MODELS: TreeModelDef[] = [
 
 export const treeThumb = (id: string) => `models/trees/${id}.png`;
 
-async function ensureTreeAsset(def: TreeModelDef) {
+export async function ensureTreeAsset(def: TreeModelDef) {
   const assetId = `tree:${def.id}`;
   const store = useAssetStore.getState();
   if (!store.models[assetId]) {

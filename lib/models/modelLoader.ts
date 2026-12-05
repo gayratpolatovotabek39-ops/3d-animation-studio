@@ -1,8 +1,9 @@
-import { AnimationClip, Box3, PropertyBinding, Vector3, type KeyframeTrack, type Object3D } from "three";
+import { AnimationClip, AnimationMixer, Box3, PropertyBinding, Vector3, type KeyframeTrack, type Object3D } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { captureRig, retargetClip, type RigData } from "@/lib/animation/retarget";
+import { rigWheels } from "@/lib/models/vehicleRig";
 import { applyAutoRig, estimateJoints, hasOwnSkeleton, rigKey, type RigJoints } from "@/lib/animation/autoRig";
 import type { ClipInfo, ModelAsset, ModelFormat, ModelSource } from "@/types/scene";
 
@@ -74,13 +75,21 @@ const cache = new Map<string, Promise<LoadedModel>>();
 /** Parse (once) the model and all its animation files. Use with React `use()`. */
 export function loadModelAsset(asset: ModelAsset): Promise<LoadedModel> {
   const joints = asset.autoRig as RigJoints | undefined;
-  const key = `${asset.id}:${asset.sources.length}:${rigKey(joints)}`;
+  const key = `${asset.id}:${asset.sources.length}:${rigKey(joints)}:${asset.vehicle ?? ""}`;
   let p = cache.get(key);
   if (!p) {
     p = Promise.all(asset.sources.map(parseSource)).then((parsed) => {
       const scene = parsed[0].scene;
       // A static model with program-made bones: skin it before reading the rig.
       if (joints) applyAutoRig(scene, joints);
+      // Cars and bikes: wheels become separate parts that spin and steer.
+      if (asset.vehicle) {
+        try {
+          rigWheels(scene, asset.vehicle);
+        } catch (e) {
+          console.warn("Wheel setup failed", e);
+        }
+      }
       const rig = captureRig(scene);
       const clips = new Map<string, AnimationClip>();
       for (const { info, clip } of nameClips(parsed, asset.sources)) {
@@ -196,11 +205,26 @@ export async function createUrlModelAsset(
   name: string,
   url: string,
   size: number | { length: number },
-  options: { autoRig?: boolean } = {},
+  options: {
+    autoRig?: boolean;
+    forwardYaw?: number;
+    /** Size and show the model in its first clip's first frame (broken bind pose). */
+    restFromClip?: boolean;
+    vehicle?: "car" | "bike";
+  } = {},
 ): Promise<ModelAsset> {
   const source: ModelSource = { name: `${name}.glb`, format: "gltf", src: url };
   const parsed = await parseSource(source);
-  const box = new Box3().setFromObject(parsed.scene);
+  const clips = nameClips([parsed], [source]);
+  const rest = options.restFromClip ? clips[0] : undefined;
+  if (rest) {
+    const mixer = new AnimationMixer(parsed.scene);
+    mixer.clipAction(rest.clip).play();
+    mixer.update(0);
+    parsed.scene.updateMatrixWorld(true);
+  }
+  // Skinned models are measured as posed (precise box follows the bones).
+  const box = new Box3().setFromObject(parsed.scene, !!rest);
   const dims = box.getSize(new Vector3());
   const measured = typeof size === "number" ? dims.y : Math.max(dims.x, dims.z);
   const wanted = typeof size === "number" ? size : size.length;
@@ -209,9 +233,12 @@ export async function createUrlModelAsset(
     id,
     name,
     sources: [source],
-    clips: nameClips([parsed], [source]).map((c) => c.info),
+    clips: clips.map((c) => c.info),
     baseScale,
     groundOffset: Number.isFinite(box.min.y) ? -box.min.y * baseScale : 0,
+    ...(options.forwardYaw ? { forwardYaw: options.forwardYaw } : {}),
+    ...(rest ? { restClip: rest.info.name } : {}),
+    ...(options.vehicle ? { vehicle: options.vehicle } : {}),
     ...(options.autoRig && !hasOwnSkeleton(parsed.scene) ? { autoRig: estimateJoints(parsed.scene) } : {}),
   };
 }

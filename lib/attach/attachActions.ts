@@ -34,8 +34,17 @@ export function attachTo(childId: string, parentId: string, bone: string | null 
   const zero: Vec3 = [0, 0, 0];
   // A fresh attach (not just a bone change) starts right on the spot.
   if (child.attach?.parentId !== parentId) scene.updateTransform(childId, { position: zero });
-  scene.setAttach(childId, { parentId, bone });
+  // Keep how it follows when only the bone changes.
+  const follow = child.attach?.parentId === parentId ? child.attach.follow : undefined;
+  scene.setAttach(childId, { parentId, bone, ...(follow ? { follow } : {}) });
   return true;
+}
+
+/** Change how an attached object moves with its spot (keeps its offset). */
+export function setFollow(childId: string, follow: "all" | "position") {
+  const scene = useSceneStore.getState();
+  const a = scene.objects[childId]?.attach;
+  if (a) scene.setAttach(childId, { ...a, follow });
 }
 
 /** Detach and leave the object where it is in the world. */

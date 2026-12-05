@@ -1,12 +1,15 @@
 "use client";
 
-import { Component, memo, Suspense, use, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Component, memo, Suspense, use, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useThree } from "@react-three/fiber";
 import { AnimationMixer, Box3, Vector3, type Group, type Mesh, type Object3D, type SkinnedMesh } from "three";
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import { inPlaceClip, loadModelAsset, type LoadedModel } from "@/lib/models/modelLoader";
 import { motionClipFor, motionIdOf } from "@/lib/animation/motions";
 import { evaluateStrips } from "@/lib/models/strips";
+import { driveWheels } from "@/lib/models/vehicleRig";
+import { applyCloth, clothOffsets, driveCloth } from "@/lib/effects/cloth";
+import { useSceneStore } from "@/store/sceneStore";
 import { registerObject3D } from "@/lib/attach/registry";
 import { useAssetStore } from "@/store/assetStore";
 import { useRigStore } from "@/store/rigStore";
@@ -39,7 +42,7 @@ class ModelErrorBoundary extends Component<{ children: ReactNode }, { failed: bo
 }
 
 /** Plays the object's animation strips at the current timeline frame. */
-function useStripAnimation(root: Object3D, loaded: LoadedModel, obj: ModelObject, rigging: boolean) {
+function useStripAnimation(root: Object3D, loaded: LoadedModel, obj: ModelObject, rigging: boolean, restClip?: string) {
   const frame = useEditorStore((s) => s.currentFrame);
   const fps = useEditorStore((s) => s.fps);
   const invalidate = useThree((s) => s.invalidate);
@@ -56,6 +59,9 @@ function useStripAnimation(root: Object3D, loaded: LoadedModel, obj: ModelObject
     };
     const poses = rigging ? [] : evaluateStrips(obj.strips, frame, fps, (name) => clipOf(name)?.duration ?? 0);
     mixer.stopAllAction();
+    // A model with a broken bind pose rests in its clip's first frame.
+    const rest = !poses.length && !rigging && restClip ? loaded.clips.get(restClip) : undefined;
+    if (rest) mixer.clipAction(rest).reset().play();
     // Bone setup shows the model in its rest pose, where the joints are placed.
     if (rigging) root.traverse((o) => (o as SkinnedMesh).isSkinnedMesh && (o as SkinnedMesh).skeleton.pose());
     for (const p of poses) {
@@ -68,7 +74,57 @@ function useStripAnimation(root: Object3D, loaded: LoadedModel, obj: ModelObject
     }
     mixer.update(0);
     invalidate();
-  }, [mixer, root, loaded, motions, obj.strips, frame, fps, invalidate, rigging]);
+  }, [mixer, root, loaded, motions, obj.strips, frame, fps, invalidate, rigging, restClip]);
+}
+
+/** Cars and bikes: spin and steer the wheels from how the object moves. */
+function useWheels(root: Object3D, obj: ModelObject, asset: ModelAsset) {
+  const frame = useEditorStore((s) => s.currentFrame);
+  const frameEnd = useEditorStore((s) => s.frameEnd);
+  const fps = useEditorStore((s) => s.fps);
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    if (!asset.vehicle) return;
+    driveWheels(root, obj, frame, frameEnd, fps, asset.baseScale * Math.abs(obj.scale[0]), asset.vehicle);
+    invalidate();
+  }, [root, obj, asset, frame, frameEnd, fps, invalidate]);
+}
+
+const NO_WEATHER = { type: "clear", intensity: 0.6, wind: 0.5, windDirection: 45 } as const;
+
+/** Cloth parts sway with the wind and the character's movement. */
+function useCloth(root: Object3D, obj: ModelObject) {
+  const cloth = obj.cloth;
+  const frame = useEditorStore((s) => s.currentFrame);
+  const frameEnd = useEditorStore((s) => s.frameEnd);
+  const fps = useEditorStore((s) => s.fps);
+  const weather = useSceneStore((s) => s.world.weather) ?? NO_WEATHER;
+  const invalidate = useThree((s) => s.invalidate);
+  // Rebuild the cloth parts only when the parts or their shape settings change.
+  const shapeKey = cloth?.parts.length ? `${cloth.parts.join("|")}:${cloth.pin}:${cloth.subdivide}` : "";
+  const applied = useRef<ReturnType<typeof applyCloth> | null>(null);
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    const current = useSceneStore.getState().objects[obj.id];
+    const settings = current?.type === "model" ? current.cloth : null;
+    if (!shapeKey || !settings) return;
+    const a = applyCloth(root, settings);
+    applied.current = a;
+    // Drive once now (the frame effect below already ran before this existed).
+    queueMicrotask(() => setVersion((v) => v + 1));
+    return () => {
+      a.undo();
+      applied.current = null;
+    };
+  }, [root, shapeKey, obj.id]);
+  useEffect(() => {
+    const a = applied.current;
+    if (!a || !cloth) return;
+    const offsets = clothOffsets(obj, cloth, weather, fps, Math.max(frame, frameEnd));
+    const f = Math.max(0, Math.min(offsets.length - 1, frame));
+    driveCloth(a.parts, offsets[f], frame / fps, weather.wind, cloth.strength);
+    invalidate();
+  }, [version, cloth, obj, weather, frame, frameEnd, fps, invalidate]);
 }
 
 function ModelContent({ asset, obj, selected }: { asset: ModelAsset; obj: ModelObject; selected: boolean }) {
@@ -91,7 +147,9 @@ function ModelContent({ asset, obj, selected }: { asset: ModelAsset; obj: ModelO
   }, [root, obj.castShadow, obj.receiveShadow]);
 
   const rigging = useRigStore((s) => s.objectId === obj.id);
-  useStripAnimation(root, loaded, obj, rigging);
+  useStripAnimation(root, loaded, obj, rigging, asset.restClip);
+  useWheels(root, obj, asset);
+  useCloth(root, obj);
 
   // While placing bones the joints sit inside the body: let clicks reach them.
   useEffect(() => {
@@ -106,8 +164,11 @@ function ModelContent({ asset, obj, selected }: { asset: ModelAsset; obj: ModelO
 
   return (
     <group scale={asset.baseScale} position-y={asset.groundOffset}>
-      <primitive object={root} />
-      {rigging && <RigMarkers />}
+      {/* Turned so the model's front is +Z: paths then drive it nose first. */}
+      <group rotation-y={asset.forwardYaw ?? 0}>
+        <primitive object={root} />
+        {rigging && <RigMarkers />}
+      </group>
       {selected && !rigging && (
         <mesh position={bounds.center} userData={{ editorOnly: true }} raycast={() => null}>
           <boxGeometry args={[bounds.size.x, bounds.size.y, bounds.size.z]} />

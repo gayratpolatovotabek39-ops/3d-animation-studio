@@ -75,7 +75,12 @@ export function worldTransform(id: string): { position: Vec3; rotation: Vec3; sc
  * position and rotation, with the parent object's own scale. Bones of
  * imported models are often scaled (cm → m), so their scale is left out.
  */
-export function anchorMatrix(parentId: string, bone: string | null, out: Matrix4): boolean {
+export function anchorMatrix(
+  parentId: string,
+  bone: string | null,
+  out: Matrix4,
+  follow: "all" | "position" = "all",
+): boolean {
   const root = objects.get(parentId);
   if (!root) return false;
   const spot = (bone && root.getObjectByName(bone)) || root;
@@ -84,6 +89,7 @@ export function anchorMatrix(parentId: string, bone: string | null, out: Matrix4
   spot.matrixWorld.decompose(p, q, s);
   root.updateWorldMatrix(true, false);
   root.matrixWorld.decompose(new Vector3(), new Quaternion(), s);
+  if (follow === "position") q.identity();
   out.compose(p, q, s);
   return true;
 }

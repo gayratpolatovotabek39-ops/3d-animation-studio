@@ -1,9 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import { Clock, MapPin, Play, Unlink, X } from "lucide-react";
+import { Clock, Move, MapPin, Play, RotateCcw, Unlink, X } from "lucide-react";
 import { NumberField } from "@/components/ui/NumberField";
-import { attachTo, canLink, defaultShowRange, detach, makesLoop, setShowRange } from "@/lib/attach/attachActions";
+import {
+  attachTo,
+  canLink,
+  defaultShowRange,
+  detach,
+  makesLoop,
+  setFollow,
+  setShowRange,
+} from "@/lib/attach/attachActions";
+import { useSelectionStore } from "@/store/selectionStore";
+import type { Vec3 } from "@/types/scene";
 import { bodySpots, boneNames } from "@/lib/attach/registry";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
@@ -149,6 +159,87 @@ export function ParentPicker({ obj }: { obj: SceneObject }) {
           <Unlink size={12} />
         </button>
       )}
+    </div>
+  );
+}
+
+const DEG = 180 / Math.PI;
+
+/**
+ * "How": where exactly the attached object sits on its spot (an offset from
+ * the hand, head…) and whether it turns with it. Drag it with the gizmo too.
+ */
+export function AttachPlacement({ obj, compact = false }: { obj: SceneObject; compact?: boolean }) {
+  const updateTransform = useSceneStore((s) => s.updateTransform);
+  const attach = obj.attach;
+  if (!attach) return null;
+  const setPos = (i: number, v: number) => {
+    const position = [...obj.position] as Vec3;
+    position[i] = v;
+    updateTransform(obj.id, { position });
+  };
+  const setRot = (i: number, deg: number) => {
+    const rotation = [...obj.rotation] as Vec3;
+    rotation[i] = deg / DEG;
+    updateTransform(obj.id, { rotation });
+  };
+  const axes = ["X", "Y", "Z"];
+
+  return (
+    <div className="flex flex-col gap-1">
+      <label className="flex items-center gap-1.5 text-[11px] text-ed-muted">
+        <span className="w-14 shrink-0">Harakat</span>
+        <select
+          aria-label="Qanday ergashadi"
+          className={field}
+          value={attach.follow ?? "all"}
+          onChange={(e) => setFollow(obj.id, e.target.value as "all" | "position")}
+        >
+          <option value="all">Joyi va burilishi bilan</option>
+          <option value="position">Faqat joyi bilan (o&apos;z yo&apos;nalishida)</option>
+        </select>
+      </label>
+      {!compact && <span className="text-[10px] text-ed-muted">Joyi (bog&apos;langan nuqtaga nisbatan, m)</span>}
+      <div className="grid grid-cols-3 gap-1">
+        {axes.map((a, i) => (
+          <NumberField key={a} label={a} labelWidthClass="w-3" value={obj.position[i]} step={0.01} precision={2} onChange={(v) => setPos(i, v)} />
+        ))}
+      </div>
+      {!compact && <span className="text-[10px] text-ed-muted">Burilishi (°)</span>}
+      <div className="grid grid-cols-3 gap-1">
+        {axes.map((a, i) => (
+          <NumberField key={a} label={a} labelWidthClass="w-3" value={obj.rotation[i] * DEG} step={1} precision={0} onChange={(v) => setRot(i, v)} />
+        ))}
+      </div>
+      <div className="flex gap-1">
+        <button
+          type="button"
+          className={`${btn} flex-1`}
+          title="Obyektni tanlab, ko'rish oynasida gizmo bilan suring"
+          onClick={() => {
+            useSelectionStore.getState().select(obj.id);
+            useSelectionStore.getState().setTransformMode("translate");
+          }}
+        >
+          <Move size={11} /> Gizmo bilan surish
+        </button>
+        <button
+          type="button"
+          className={`${btn} flex-1`}
+          title="Bog'langan nuqtaning o'ziga qaytarish"
+          onClick={() => updateTransform(obj.id, { position: [0, 0, 0], rotation: [0, 0, 0] })}
+        >
+          <RotateCcw size={11} /> Nuqtaga qaytarish
+        </button>
+      </div>
+      <button
+        type="button"
+        className={`${btn} hover:bg-red-500/20 hover:text-red-300`}
+        title="Bog'lanishni uzib, obyektni erkin qoldirish (joyi o'zgarmaydi)"
+        onClick={() => detach(obj.id)}
+      >
+        <Unlink size={11} /> Erkin qilish
+      </button>
     </div>
   );
 }

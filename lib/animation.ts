@@ -60,7 +60,8 @@ export function poseAt(obj: SceneObject, frame: number): { position: Vec3; rotat
     position[0] = s.x; // keep the (keyed) height
     position[2] = s.z;
     // Cameras look down -Z, everything else faces +Z.
-    if (obj.path.faceDirection) rotation[1] = s.yaw + (obj.type === "camera" ? Math.PI : 0);
+    if (obj.path.faceDirection)
+      rotation[1] = s.yaw + (obj.path.headingOffset ?? 0) + (obj.type === "camera" ? Math.PI : 0);
   }
   if (!k && !s) return null;
   return { position, rotation, ...(k ? { scale: [...k.scale] as Vec3 } : {}) };

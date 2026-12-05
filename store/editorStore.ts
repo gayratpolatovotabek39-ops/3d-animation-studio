@@ -31,6 +31,9 @@ interface EditorState {
   /** "points": click to place points; "freehand": hold and draw a stroke. */
   pathTool: "points" | "freehand";
   setDrawingPathFor: (id: string | null, tool?: "points" | "freehand") => void;
+  /** Face editing: the next click on this shape picks the face to pull / push. */
+  facePickFor: string | null;
+  setFacePickFor: (id: string | null) => void;
   togglePanel: (panel: PanelId) => void;
   toggleGrid: () => void;
   toggleGizmo: () => void;
@@ -66,6 +69,8 @@ export const useEditorStore = create<EditorState>()((set) => ({
     }),
   pathTool: "points",
   setDrawingPathFor: (drawingPathFor, pathTool = "points") => set({ drawingPathFor, pathTool }),
+  facePickFor: null,
+  setFacePickFor: (facePickFor) => set({ facePickFor }),
   togglePanel: (panel) =>
     set((s) => ({ panels: { ...s.panels, [panel]: !s.panels[panel] } })),
   toggleGrid: () => set((s) => ({ showGrid: !s.showGrid })),

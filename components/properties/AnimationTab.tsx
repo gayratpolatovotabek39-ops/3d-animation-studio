@@ -10,6 +10,7 @@ import { motionClipName, motionIdOf, motionLoops } from "@/lib/animation/motions
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { RigSection } from "@/components/rig/RigSection";
+import { ClothSection } from "./ClothSection";
 import { useSceneStore } from "@/store/sceneStore";
 import type { ModelObject } from "@/types/scene";
 
@@ -182,6 +183,8 @@ export function AnimationTab({ obj }: { obj: ModelObject }) {
           </div>
         ))}
       </Section>
+
+      <ClothSection obj={obj} asset={asset} />
 
       <Section title="Shadows" defaultOpen={false}>
         <Checkbox

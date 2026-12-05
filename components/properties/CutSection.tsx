@@ -2,11 +2,22 @@
 
 import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Box, Circle, Cylinder, Scissors, Trash2, type LucideIcon } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, Box, Circle, Cylinder, MousePointerClick, Scissors, Trash2, type LucideIcon } from "lucide-react";
 import { NumberField } from "@/components/ui/NumberField";
 import { Checkbox, Section } from "@/components/ui/Section";
 import { isCuttable } from "@/lib/modeling/cuts";
-import { addBoolean, addCutter, addSlice, clearCuts, removeCut, updateCut, type CutterShape } from "@/lib/modeling/cutActions";
+import {
+  addBoolean,
+  addCutter,
+  addFaceSide,
+  addSlice,
+  clearCuts,
+  FACE_SIDES,
+  removeCut,
+  updateCut,
+  type CutterShape,
+} from "@/lib/modeling/cutActions";
+import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
 import { useSelectionStore } from "@/store/selectionStore";
 import type { BooleanOp, CutAxis, MeshObject, ShapeCut } from "@/types/scene";
@@ -34,18 +45,46 @@ const btn =
 const select = "h-6 min-w-0 flex-1 rounded bg-ed-field px-1.5 text-[11px] text-ed-text outline-none";
 
 /**
- * ✂ Cut & carve: cut a shape in half with a plane, or carve a hole / groove
- * into it with another shape. Steps stay editable (like Blender modifiers) and
- * the cut faces are filled, so the shape stays solid.
+ * Face editing (Blender E / I on a face): pull a face of the shape out or push
+ * it in, with an optional inset so only its middle moves. Plus cutting and
+ * carving: cut a shape in half with a plane, or carve with another shape.
+ * Steps stay editable (like Blender modifiers) and the shape stays solid.
  */
 export function CutSection({ obj }: { obj: MeshObject }) {
   const cuts = obj.cuts ?? [];
+  const picking = useEditorStore((s) => s.facePickFor === obj.id);
+  const setFacePickFor = useEditorStore((s) => s.setFacePickFor);
   if (!isCuttable(obj.geometry)) return null;
 
   return (
-    <Section title="Kesish va o'yish" defaultOpen={cuts.length > 0}>
+    <Section title="Yuzalarni tahrirlash (Face Editing)" defaultOpen>
       <div className="flex flex-col gap-1">
-        <span className="text-[11px] text-ed-muted">Yarmini kesib tashlash (o&apos;q bo&apos;yicha)</span>
+        <span className="text-[11px] text-ed-muted">Yuzani chiqarish / kiritish — qaysi yuza:</span>
+        <div className="grid grid-cols-3 gap-1">
+          {FACE_SIDES.map((f) => (
+            <button
+              key={f.label}
+              type="button"
+              className={btn}
+              title={`${f.label} yuzani tashqariga chiqarish (keyin masofani o'zgartiring, minus — ichkariga)`}
+              onClick={() => addFaceSide(obj.id, f.dir, f.label)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className={`${btn} ${picking ? "bg-ed-accent text-white hover:bg-ed-accent/80" : ""}`}
+          title="Ko'rish oynasida shakl yuzasini bosing — o'sha yuza tanlanadi"
+          onClick={() => setFacePickFor(picking ? null : obj.id)}
+        >
+          <MousePointerClick size={12} />
+          {picking ? "Endi shakl yuzasini bosing… (bekor qilish)" : "Yuzani bosib tanlash"}
+        </button>
+      </div>
+      <div className="flex flex-col gap-1">
+        <span className="mt-1 border-t border-ed-border pt-1.5 text-[11px] text-ed-muted">Yarmini kesib tashlash (o&apos;q bo&apos;yicha)</span>
         <div className="flex gap-1.5">
           {AXES.map((a) => (
             <button
@@ -160,6 +199,56 @@ function CutRow({ obj, cut, index }: { obj: MeshObject; cut: ShapeCut; index: nu
       <Trash2 size={12} />
     </button>
   );
+
+  if (cut.kind === "face") {
+    const out = cut.distance >= 0;
+    return (
+      <div className="flex flex-col gap-1 rounded border border-ed-border p-1.5">
+        <div className="flex items-center gap-1.5">
+          <span className="min-w-0 flex-1 truncate text-[11px] text-ed-text">
+            {index + 1}. {cut.label} yuza
+          </span>
+          <button
+            type="button"
+            title="Tashqariga chiqarish"
+            onClick={() => updateCut(obj.id, cut.id, { distance: Math.abs(cut.distance) || 0.2 })}
+            className={`flex h-5 items-center gap-0.5 rounded px-1.5 text-[10px] ${out ? "bg-ed-accent text-white" : "bg-ed-field text-ed-text hover:bg-ed-hover"}`}
+          >
+            <ArrowUpFromLine size={11} /> Chiqarish
+          </button>
+          <button
+            type="button"
+            title="Ichkariga kiritish (chuqurcha)"
+            onClick={() => updateCut(obj.id, cut.id, { distance: -Math.abs(cut.distance) || -0.2, inset: cut.inset || 0.2 })}
+            className={`flex h-5 items-center gap-0.5 rounded px-1.5 text-[10px] ${!out ? "bg-ed-accent text-white" : "bg-ed-field text-ed-text hover:bg-ed-hover"}`}
+          >
+            <ArrowDownToLine size={11} /> Kiritish
+          </button>
+          {remove}
+        </div>
+        <NumberField
+          label="Masofa"
+          labelWidthClass="w-14"
+          value={cut.distance}
+          step={0.01}
+          precision={3}
+          min={-0.95}
+          max={5}
+          onChange={(distance) => updateCut(obj.id, cut.id, { distance })}
+        />
+        <NumberField
+          label="Ichki hoshiya"
+          labelWidthClass="w-14"
+          value={cut.inset}
+          step={0.01}
+          precision={2}
+          min={0}
+          max={0.95}
+          onChange={(inset) => updateCut(obj.id, cut.id, { inset })}
+        />
+      </div>
+    );
+  }
 
   if (cut.kind === "slice") {
     return (

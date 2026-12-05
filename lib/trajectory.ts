@@ -85,7 +85,7 @@ export function bakePathKeys(obj: SceneObject, path: Trajectory | null): Keyfram
       frame,
       position: [s.x, obj.position[1], s.z],
       rotation: path.faceDirection
-        ? [obj.rotation[0], s.yaw + (obj.type === "camera" ? Math.PI : 0), obj.rotation[2]]
+        ? [obj.rotation[0], s.yaw + (path.headingOffset ?? 0) + (obj.type === "camera" ? Math.PI : 0), obj.rotation[2]]
         : [...obj.rotation],
       scale: [...obj.scale],
       easing: "linear",

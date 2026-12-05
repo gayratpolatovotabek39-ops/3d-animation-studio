@@ -1,4 +1,5 @@
 import { clearHistory } from "@/lib/history";
+import { upgradeLibraryAssets } from "@/lib/models/upgradeAssets";
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { createDefaultScene, useSceneStore } from "@/store/sceneStore";
@@ -58,6 +59,7 @@ export function applyProject(data: unknown) {
   useSelectionStore.getState().select(null);
   // Assets first, so objects referencing them render immediately.
   useAssetStore.getState().loadAssets(p.assets?.textures ?? [], p.assets?.models ?? [], p.assets?.motions ?? []);
+  void upgradeLibraryAssets();
   const def = createDefaultScene();
   useSceneStore.getState().loadScene({
     objects: p.scene.objects,

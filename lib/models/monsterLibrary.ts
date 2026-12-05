@@ -15,6 +15,8 @@ export interface MonsterDef {
   group: "warriors" | "beasts";
   /** Height in metres when added. */
   height: number;
+  /** The bind pose is broken (twisted wings, tilted body): rest in the first frame of its own clip. */
+  restFromClip?: boolean;
 }
 
 export const MONSTER_GROUPS: { id: MonsterDef["group"]; title: string }[] = [
@@ -42,7 +44,7 @@ export const MONSTERS: MonsterDef[] = [
   { id: "xalmorith", name: "Xalmorith", group: "beasts", height: 3 },
   { id: "vornyxal", name: "Vornyxal", group: "beasts", height: 2.2 },
   { id: "dragon_nemesis", name: "Infernal Wyrm", group: "beasts", height: 3 },
-  { id: "fire_dragon", name: "Fire Dragon", group: "beasts", height: 4 },
+  { id: "fire_dragon", name: "Fire Dragon", group: "beasts", height: 4, restFromClip: true },
 ];
 
 export const monsterThumb = (m: MonsterDef) => `models/monsters/${m.id}.png`;
@@ -54,8 +56,13 @@ export async function addMonster(m: MonsterDef) {
   // Warriors are humanoid statues: give them bones so motions move them
   // (also for projects saved before auto-rigging existed).
   const rig = m.group === "warriors";
-  if (!old || (rig && !("autoRig" in old))) {
-    store.putModel(await createUrlModelAsset(assetId, m.name, `models/monsters/${m.id}.glb`, m.height, { autoRig: rig }));
+  if (!old || (rig && !("autoRig" in old)) || (m.restFromClip && !old.restClip)) {
+    store.putModel(
+      await createUrlModelAsset(assetId, m.name, `models/monsters/${m.id}.glb`, m.height, {
+        autoRig: rig,
+        restFromClip: m.restFromClip,
+      }),
+    );
   }
   addModelInstance(assetId);
 }

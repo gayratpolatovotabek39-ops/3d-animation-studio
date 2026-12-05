@@ -2,8 +2,9 @@ import { newId, uniqueName } from "@/lib/editorActions";
 import { createDefaultMaterial } from "@/lib/materials/presets";
 import { useSceneStore } from "@/store/sceneStore";
 import { useSelectionStore } from "@/store/selectionStore";
-import type { BooleanOp, CutAxis, MeshObject, ShapeCut } from "@/types/scene";
-import { newCutId } from "./cuts";
+import type { BooleanOp, CutAxis, MeshObject, ShapeCut, Vec3 } from "@/types/scene";
+import { geometryBefore, newCutId } from "./cuts";
+import { sidePlane } from "./faceEdit";
 
 /** Editor commands for cutting and carving shapes (see lib/modeling/cuts.ts). */
 
@@ -83,4 +84,36 @@ export function removeCut(id: string, cutId: string) {
 /** Remove every step (and the cutters made for them). */
 export function clearCuts(id: string) {
   for (const c of getMesh(id)?.cuts ?? []) removeCut(id, c.id);
+}
+
+/** Cutters of the object's boolean steps, lined up with its cuts. */
+function cuttersOf(obj: MeshObject) {
+  const objects = useSceneStore.getState().objects;
+  return (obj.cuts ?? []).map((c) => (c.kind === "boolean" ? (objects[c.targetId] ?? null) : null));
+}
+
+export const FACE_SIDES: { label: string; dir: Vec3 }[] = [
+  { label: "Yuqori", dir: [0, 1, 0] },
+  { label: "Past", dir: [0, -1, 0] },
+  { label: "Old", dir: [0, 0, 1] },
+  { label: "Orqa", dir: [0, 0, -1] },
+  { label: "O'ng", dir: [1, 0, 0] },
+  { label: "Chap", dir: [-1, 0, 0] },
+];
+
+/** Pull a side of the shape out (or push it in) — one face-editing step. */
+export function addFaceSide(id: string, dir: Vec3, label: string, distance = 0.2) {
+  const obj = getMesh(id);
+  if (!obj) return;
+  const geo = geometryBefore(obj, cuttersOf(obj), obj.cuts?.length ?? 0);
+  if (!geo) return;
+  const plane = sidePlane(geo, dir);
+  geo.dispose();
+  pushCut(id, { id: newCutId(), kind: "face", ...plane, distance, inset: 0, label });
+}
+
+/** A face picked in the viewport (normal and point in the shape's own space). */
+export function addPickedFace(id: string, normal: Vec3, point: Vec3) {
+  const r = (v: Vec3) => v.map((x) => Math.round(x * 1e4) / 1e4) as Vec3;
+  pushCut(id, { id: newCutId(), kind: "face", normal: r(normal), point: r(point), distance: 0.2, inset: 0, label: "Tanlangan" });
 }

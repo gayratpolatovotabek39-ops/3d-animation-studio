@@ -13,6 +13,8 @@ export interface VehicleDef {
   group: "cars" | "bikes" | "aircraft";
   /** Real length in metres. */
   length: number;
+  /** Turn that puts the nose on +Z (the file has it elsewhere). */
+  forwardYaw?: number;
 }
 
 export const VEHICLE_GROUPS: { id: VehicleDef["group"]; title: string }[] = [
@@ -29,7 +31,8 @@ export const VEHICLES: VehicleDef[] = [
   { id: "cyberpunk_bike", name: "Cyber Bike", group: "bikes", length: 2.4 },
   { id: "fighter_jet", name: "Fighter Jet", group: "aircraft", length: 16 },
   { id: "ww1_plane", name: "WW1 Plane", group: "aircraft", length: 7 },
-  { id: "airbus_a340", name: "Airbus A340", group: "aircraft", length: 63.7 },
+  // The file has the nose on +X: turn it so it flies nose first along paths.
+  { id: "airbus_a340", name: "Airbus A340", group: "aircraft", length: 63.7, forwardYaw: -Math.PI / 2 },
   { id: "sky_ship", name: "Sky Ship", group: "aircraft", length: 12 },
 ];
 
@@ -44,7 +47,12 @@ export async function addVehicle(v: VehicleDef) {
   const store = useAssetStore.getState();
   if (!store.models[assetId] || !measured.has(assetId)) {
     measured.add(assetId);
-    store.putModel(await createUrlModelAsset(assetId, v.name, `models/vehicles/${v.id}.glb`, { length: v.length }));
+    store.putModel(
+      await createUrlModelAsset(assetId, v.name, `models/vehicles/${v.id}.glb`, { length: v.length }, {
+        forwardYaw: v.forwardYaw,
+        vehicle: v.group === "cars" ? "car" : v.group === "bikes" ? "bike" : undefined,
+      }),
+    );
   }
   addModelInstance(assetId);
 }

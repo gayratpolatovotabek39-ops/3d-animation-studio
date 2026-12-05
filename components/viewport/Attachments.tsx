@@ -23,6 +23,7 @@ interface AnchorEntry {
   childId: string;
   parentId: string;
   bone: string | null;
+  follow: "all" | "position";
 }
 const anchors = new Set<AnchorEntry>();
 
@@ -36,7 +37,7 @@ function depth(id: string) {
 
 function updateAnchors() {
   for (const a of [...anchors].sort((x, y) => depth(x.childId) - depth(y.childId))) {
-    const ok = anchorMatrix(a.parentId, a.bone, a.group.matrix);
+    const ok = anchorMatrix(a.parentId, a.bone, a.group.matrix, a.follow);
     // Hidden parent (or its show range is over) → its attachments hide too.
     a.group.visible = ok && isWorldVisible(a.parentId);
     a.group.matrixWorldNeedsUpdate = true;
@@ -62,10 +63,11 @@ function AttachAnchor({ obj, children }: { obj: SceneObject; children: ReactNode
   }, [obj.id]);
   const parentId = obj.attach!.parentId;
   const bone = obj.attach!.bone;
+  const follow = obj.attach!.follow ?? "all";
 
   useEffect(() => {
     scene.add(group);
-    const entry: AnchorEntry = { group, childId: obj.id, parentId, bone };
+    const entry: AnchorEntry = { group, childId: obj.id, parentId, bone, follow };
     anchors.add(entry);
     updateAnchors();
     invalidate();
@@ -74,7 +76,7 @@ function AttachAnchor({ obj, children }: { obj: SceneObject; children: ReactNode
       scene.remove(group);
       invalidate();
     };
-  }, [scene, group, obj.id, parentId, bone, invalidate]);
+  }, [scene, group, obj.id, parentId, bone, follow, invalidate]);
 
   // An animated parent (a walking character) moves its bones every frame.
   useFrame((state) => {

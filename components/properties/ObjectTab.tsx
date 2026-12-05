@@ -7,7 +7,7 @@ import { MathUtils } from "three";
 import { NumberField } from "@/components/ui/NumberField";
 import { Checkbox, Section } from "@/components/ui/Section";
 import { CutSection } from "./CutSection";
-import { ParentPicker, ShowRangeControls, SpotPicker } from "@/components/nodes/AttachControls";
+import { AttachPlacement, ParentPicker, ShowRangeControls, SpotPicker } from "@/components/nodes/AttachControls";
 import { EffectsSection } from "./EffectsSection";
 import { PhysicsSection } from "./PhysicsSection";
 import { addStrip, deleteSelected, duplicateSelected } from "@/lib/editorActions";
@@ -130,6 +130,14 @@ function PathAnimation({ obj }: { obj: ModelObject }) {
   );
 }
 
+/** Where the model's front is, as a turn added to the travel heading. */
+const HEADINGS = [
+  { label: "Oldi", value: 0, title: "Model oldi bilan yuradi (odatiy)" },
+  { label: "Orqa", value: Math.PI, title: "Model orqasi bilan yurayotgan bo'lsa — 180° buradi" },
+  { label: "+90°", value: Math.PI / 2, title: "Yonlama yursa — 90° chapga buradi" },
+  { label: "−90°", value: -Math.PI / 2, title: "Yonlama yursa — 90° o'ngga buradi" },
+];
+
 /** Trajectory: draw a path on the ground that the object follows over the timeline. */
 function PathSection({ obj }: { obj: SceneObject }) {
   const setPath = useSceneStore((s) => s.setPath);
@@ -231,10 +239,46 @@ function PathSection({ obj }: { obj: SceneObject }) {
             />
           </div>
           <Checkbox
-            label="Face direction"
+            label="Yo'nalish bo'yicha oldinga qarab yursin"
             checked={path.faceDirection}
             onChange={(faceDirection) => setPath(obj.id, { ...path, faceDirection })}
           />
+          {path.faceDirection && (
+            <div className="flex flex-col gap-1">
+              <span className="text-[10px] leading-snug text-ed-muted">
+                Yonlama yoki orqasi bilan yursa — modelning oldi qayerdaligini tanlang:
+              </span>
+              <div className="grid grid-cols-4 gap-1">
+                {HEADINGS.map((h) => (
+                  <button
+                    key={h.label}
+                    type="button"
+                    title={h.title}
+                    onClick={() => setPath(obj.id, { ...path, headingOffset: h.value })}
+                    className={`h-6 rounded text-[10px] ${
+                      Math.abs((path.headingOffset ?? 0) - h.value) < 1e-3
+                        ? "bg-ed-accent text-white"
+                        : "bg-ed-field text-ed-text hover:bg-ed-hover"
+                    }`}
+                  >
+                    {h.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className={smallBtn}
+                title="Traektoriyasi bor barcha obyektlar yo'nalish bo'yicha oldinga qarab harakatlanadi"
+                onClick={() => {
+                  const scene = useSceneStore.getState();
+                  for (const o of Object.values(scene.objects))
+                    if (o.path && !o.path.faceDirection) scene.setPath(o.id, { ...o.path, faceDirection: true });
+                }}
+              >
+                Hammasi oldinga qarab yursin
+              </button>
+            </div>
+          )}
           <Checkbox
             label="Auto keyframes on timeline"
             checked={path.autoKeys !== false}
@@ -379,6 +423,7 @@ export function ObjectTab({ obj }: { obj: SceneObject }) {
         <Section title="Bog'lanish (qayerda, qachon)" defaultOpen={!!obj.attach || !!obj.show}>
           <ParentPicker obj={obj} />
           <SpotPicker obj={obj} />
+          <AttachPlacement obj={obj} />
           <ShowRangeControls obj={obj} />
           {obj.attach && (
             <p className="text-[10px] leading-snug text-ed-muted">

@@ -4,6 +4,7 @@ import { ColorField } from "@/components/ui/ColorField";
 import { NumberField } from "@/components/ui/NumberField";
 import { Checkbox, Section } from "@/components/ui/Section";
 import { PhysicsWorldSection } from "./PhysicsSection";
+import { BrushSection } from "./BrushSection";
 import { useSceneStore } from "@/store/sceneStore";
 import { setAllLightsOn } from "@/lib/editorActions";
 import { DAYLIGHT_PRESETS } from "@/lib/lights";
@@ -21,6 +22,7 @@ export function WorldTab() {
 
   return (
     <div className="flex flex-col gap-2 p-2">
+      <BrushSection />
       <Section title="Time of Day">
         <div className="grid grid-cols-4 gap-1">
           {DAYLIGHT_PRESETS.map((p) => (

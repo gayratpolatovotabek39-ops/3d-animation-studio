@@ -20,6 +20,7 @@ import { BoxSelect } from "./BoxSelect";
 import { CameraView } from "./SceneCamera";
 import { SceneObjects } from "./SceneObjects";
 import { Trajectories } from "./Trajectories";
+import { BrushTool } from "./BrushTool";
 import { Weather } from "./Weather";
 import { Wind } from "./Wind";
 
@@ -141,6 +142,7 @@ export default function Viewport() {
         <World />
         <SceneObjects />
         <Trajectories />
+        <BrushTool />
         <Weather />
         <Wind />
         <ShadowCatcher />

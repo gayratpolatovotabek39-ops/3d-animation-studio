@@ -10,7 +10,7 @@ import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
 import { useSelectionStore } from "@/store/selectionStore";
 import type { SceneObject } from "@/types/scene";
-import { ShowRangeControls, SpotPicker } from "./AttachControls";
+import { AttachPlacement, ShowRangeControls, SpotPicker } from "./AttachControls";
 
 /**
  * 🔗 Node editor (Tugunlar): every object is a node. Drag from a node's
@@ -252,6 +252,7 @@ function Node({ obj, pos, highlight, onHeaderDown, onSocketDown }: NodeProps) {
               </span>
             </div>
             <SpotPicker obj={obj} />
+            <AttachPlacement obj={obj} compact />
           </>
         ) : (
           <p className="text-[10px] text-ed-muted">Erkin (hech kimga bog&apos;lanmagan)</p>

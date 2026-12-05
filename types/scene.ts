@@ -84,6 +84,11 @@ export interface Trajectory {
   ease?: boolean;
   /** Keep timeline keyframes in sync with the path (default on). */
   autoKeys?: boolean;
+  /**
+   * Extra turn (radians) added to the travel heading, for objects whose front
+   * isn't their +Z side (the model then drives sideways or backwards).
+   */
+  headingOffset?: number;
 }
 
 /**
@@ -125,6 +130,12 @@ export interface Attachment {
   parentId: string;
   /** Bone name inside the parent model; null = the parent's origin. */
   bone: string | null;
+  /**
+   * How it moves with the spot: "all" (default) follows its position and
+   * turning (a sword in a hand); "position" only goes along and keeps its own
+   * direction (smoke rising straight up behind a running character).
+   */
+  follow?: "all" | "position";
 }
 
 /** "When": the object is only shown between these frames (inclusive). */
@@ -190,6 +201,19 @@ export type ShapeCut =
       targetId: string;
       /** The cutter was made for this step, so removing the step deletes it too. */
       own?: boolean;
+    }
+  | {
+      id: string;
+      /** Face editing: pull a flat face out (distance > 0) or push it in (< 0). */
+      kind: "face";
+      /** The face's plane in the shape's own space. */
+      normal: Vec3;
+      point: Vec3;
+      distance: number;
+      /** 0–0.95: shrink the face toward its centre first, leaving a rim. */
+      inset: number;
+      /** Readable side name ("Yuqori", "Old"…) or "Tanlangan". */
+      label: string;
     };
 
 export interface MeshObject extends BaseObject {
@@ -243,6 +267,12 @@ export interface ModelAsset {
    * model file's own space. Lets Motion library clips move static models.
    */
   autoRig?: Record<string, Vec3>;
+  /** Turn (radians, around Y) that makes the model's front face +Z, so paths drive it nose first. */
+  forwardYaw?: number;
+  /** Clip whose first frame is the model's pose when no animation plays (its bind pose is broken). */
+  restClip?: string;
+  /** Wheeled vehicle: wheels spin with the distance driven and the front ones steer into turns. */
+  vehicle?: "car" | "bike";
 }
 
 /**
@@ -278,12 +308,28 @@ export interface ClipStrip {
   inPlace: boolean;
 }
 
+/** Cloth on a model's parts: sways in the wind and swings when it moves (lib/effects/cloth.ts). */
+export interface ClothSettings {
+  /** Mesh names of the model that are cloth (cape, skirt, coat…). */
+  parts: string[];
+  /** 0–2: how far the cloth moves. */
+  strength: number;
+  /** 0–1: soft silk (0) … stiff leather (1). */
+  stiffness: number;
+  /** 0–0.9: top share of each part that stays sewn on. */
+  pin: number;
+  /** Split faces into four for smooth bending. */
+  subdivide: boolean;
+}
+
 export interface ModelObject extends BaseObject {
   type: "model";
   modelId: string;
   castShadow: boolean;
   receiveShadow: boolean;
   strips: ClipStrip[];
+  /** Cloth physics for some of its parts (absent = none). */
+  cloth?: ClothSettings | null;
 }
 
 /**

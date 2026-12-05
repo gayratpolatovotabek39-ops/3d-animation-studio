@@ -11,6 +11,7 @@ import {
   Vector3,
 } from "three";
 import { ADDITION, Brush, Evaluator, INTERSECTION, SUBTRACTION, type CSGOperation } from "three-bvh-csg";
+import { extrudeFace } from "./faceEdit";
 import type { BooleanOp, CutAxis, MeshObject, PrimitiveType, SceneObject, ShapeCut } from "@/types/scene";
 
 /**
@@ -95,8 +96,13 @@ function cutterBrush(target: MeshObject, cutter: SceneObject): Brush | null {
  * `obj.cuts` (the cutter object of each boolean step, else null). Returns null
  * when there is nothing to do or the shape can't be cut.
  */
-export function buildCutGeometry(obj: MeshObject, cutters: (SceneObject | null)[]): BufferGeometry | null {
-  const cuts = obj.cuts ?? [];
+export function buildCutGeometry(
+  obj: MeshObject,
+  cutters: (SceneObject | null)[],
+  /** Stop before this step (to find faces as they are when the step runs). */
+  upTo?: number,
+): BufferGeometry | null {
+  const cuts = (obj.cuts ?? []).slice(0, upTo);
   const base = basicGeometry(obj.geometry);
   if (!cuts.length || !base) {
     base?.dispose();
@@ -108,6 +114,14 @@ export function buildCutGeometry(obj: MeshObject, cutters: (SceneObject | null)[
     cuts.forEach((cut, i) => {
       let tool: Brush | null;
       let op: CSGOperation;
+      if (cut.kind === "face") {
+        const next = extrudeFace(result.geometry, cut);
+        if (!next) return; // face not found (an earlier step changed it): skip
+        result.geometry.dispose();
+        result = new Brush(next);
+        result.updateMatrixWorld();
+        return;
+      }
       if (cut.kind === "slice") {
         tool = sliceBrush(cut);
         op = SUBTRACTION;
@@ -137,6 +151,11 @@ export function buildCutGeometry(obj: MeshObject, cutters: (SceneObject | null)[
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
   return geo;
+}
+
+/** The shape before step `index` (for picking faces), or the plain shape. */
+export function geometryBefore(obj: MeshObject, cutters: (SceneObject | null)[], index: number): BufferGeometry | null {
+  return index > 0 ? buildCutGeometry(obj, cutters, index) : basicGeometry(obj.geometry);
 }
 
 /** Ids of every object used as a cutter by some other object (cached per scene state). */

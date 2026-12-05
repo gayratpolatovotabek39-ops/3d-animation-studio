@@ -1,12 +1,14 @@
 "use client";
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { useFrame, useThree } from "@react-three/fiber";
+import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Line, Outlines } from "@react-three/drei";
 import { DoubleSide, FrontSide, type Group, type Light, type Mesh, type Object3D } from "three";
 import { useShallow } from "zustand/react/shallow";
 import { buildCutGeometry, cutterIds } from "@/lib/modeling/cuts";
 import { registerObject3D } from "@/lib/attach/registry";
+import { addPickedFace } from "@/lib/modeling/cutActions";
+import { useEditorStore } from "@/store/editorStore";
 import { AttachmentDriver, ObjectSlot } from "./Attachments";
 import { getEnvGeometry, isEnvAsset } from "@/lib/assets/environment";
 import { sampleLightEffect } from "@/lib/lights";
@@ -119,7 +121,17 @@ const SceneMesh = memo(function SceneMesh({ obj }: { obj: MeshObject }) {
   const selected = useIsSelected(obj.id);
   const active = useIsActive(obj.id);
   const [mesh, setMesh] = useState<Mesh | null>(null);
-  const onClick = useSelectOnClick(obj.id, obj.visible);
+  const select = useSelectOnClick(obj.id, obj.visible);
+  const picking = useEditorStore((s) => s.facePickFor === obj.id);
+  // Face editing: a click picks the face under the cursor instead of selecting.
+  const onClick = (e: ThreeEvent<MouseEvent>) => {
+    if (!picking || !e.face || !mesh || e.delta > 2) return select(e);
+    e.stopPropagation();
+    const point = mesh.worldToLocal(e.point.clone());
+    const n = e.face.normal;
+    addPickedFace(obj.id, [n.x, n.y, n.z], [point.x, point.y, point.z]);
+    useEditorStore.getState().setFacePickFor(null);
+  };
   const cutGeometry = useCutGeometry(obj);
   // A cutter is a tool: drawn as a see-through wireframe, hidden in renders.
   const isCutter = useSceneStore((s) => cutterIds(s.objects).has(obj.id));

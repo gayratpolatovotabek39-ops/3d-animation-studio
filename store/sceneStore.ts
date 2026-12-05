@@ -20,6 +20,7 @@ import type {
   Trajectory,
   Vec3,
   WorldSettings,
+  ClothSettings,
 } from "@/types/scene";
 
 export interface TransformPatch {
@@ -63,6 +64,7 @@ interface SceneState {
   /** Model-only: replace the animation strips. */
   setStrips: (id: string, strips: ClipStrip[]) => void;
   setModelShadows: (id: string, flags: ShadowFlags) => void;
+  setCloth: (id: string, cloth: ClothSettings | null) => void;
   /** Camera-only: lens (fov) and aim keys. */
   updateCamera: (id: string, patch: Partial<Pick<CameraObject, "fov" | "aims">>) => void;
   /** Set or clear an object's trajectory. */
@@ -185,6 +187,7 @@ export const useSceneStore = create<SceneState>()((set) => ({
   setStrips: (id, strips) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, strips })))),
 
   setModelShadows: (id, flags) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, ...flags })))),
+  setCloth: (id, cloth) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, cloth })))),
 
   setKeyframes: (id, keyframes) => set((s) => patchObject(s, id, (obj) => ({ ...obj, keyframes }))),
 

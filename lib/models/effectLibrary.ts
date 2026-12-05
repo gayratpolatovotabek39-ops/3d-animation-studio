@@ -20,6 +20,8 @@ export interface EffectDef {
   size: number | { length: number };
   /** Preferred attach spot on a character (see BODY_SPOTS). */
   spot: string;
+  /** Turn that puts the effect's front (where it travels to) on +Z. */
+  forwardYaw?: number;
 }
 
 export const EFFECT_GROUPS: { id: EffectDef["group"]; title: string }[] = [
@@ -31,7 +33,8 @@ export const EFFECT_MODELS: EffectDef[] = [
   { id: "fireball", name: "Fireball", group: "fire", size: 0.6, spot: "handR" },
   { id: "flame", name: "Flame", group: "fire", size: 1.2, spot: "head" },
   { id: "flamethrower", name: "Flamethrower", group: "fire", size: { length: 3 }, spot: "handR" },
-  { id: "smoke", name: "Smoke", group: "smoke", size: 2, spot: "hips" },
+  // The plume trails toward +Z in the file: turn it so the trail is behind when it moves.
+  { id: "smoke", name: "Smoke", group: "smoke", size: 2, spot: "hips", forwardYaw: Math.PI },
   { id: "explosion", name: "Explosion", group: "smoke", size: 4, spot: "hips" },
 ];
 
@@ -40,8 +43,9 @@ export const effectThumb = (e: EffectDef) => `models/effects/${e.id}.png`;
 export async function addEffectModel(e: EffectDef) {
   const assetId = `effect:${e.id}`;
   const store = useAssetStore.getState();
-  if (!store.models[assetId]) {
-    store.putModel(await createUrlModelAsset(assetId, e.name, `models/effects/${e.id}.glb`, e.size));
+  const old = store.models[assetId];
+  if (!old || (old.forwardYaw ?? 0) !== (e.forwardYaw ?? 0)) {
+    store.putModel(await createUrlModelAsset(assetId, e.name, `models/effects/${e.id}.glb`, e.size, { forwardYaw: e.forwardYaw }));
   }
   const holderId = useSelectionStore.getState().selectedId;
   const holder = holderId ? useSceneStore.getState().objects[holderId] : undefined;
