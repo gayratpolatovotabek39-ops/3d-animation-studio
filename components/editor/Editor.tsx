@@ -7,6 +7,7 @@ import { Outliner } from "@/components/outliner/Outliner";
 import { PropertiesPanel } from "@/components/properties/PropertiesPanel";
 import { Timeline } from "@/components/timeline/Timeline";
 import { ViewportTools } from "@/components/viewport/ViewportTools";
+import { NodeEditor } from "@/components/nodes/NodeEditor";
 import { useEditorShortcuts } from "@/hooks/useEditorShortcuts";
 import { useProjectPersistence } from "@/hooks/useProjectPersistence";
 import { RenderDialog } from "@/components/render/RenderDialog";
@@ -68,6 +69,7 @@ function StudioWorkspace({ panels, columns }: { panels: Record<PanelId, boolean>
           <Viewport />
           <ViewportOverlay />
           <ViewportTools />
+          {panels.nodes && <NodeEditor />}
         </main>
 
         {panels.properties && (

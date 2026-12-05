@@ -6,6 +6,8 @@ import { Line, Outlines } from "@react-three/drei";
 import { DoubleSide, FrontSide, type Group, type Light, type Mesh, type Object3D } from "three";
 import { useShallow } from "zustand/react/shallow";
 import { buildCutGeometry, cutterIds } from "@/lib/modeling/cuts";
+import { registerObject3D } from "@/lib/attach/registry";
+import { AttachmentDriver, ObjectSlot } from "./Attachments";
 import { getEnvGeometry, isEnvAsset } from "@/lib/assets/environment";
 import { sampleLightEffect } from "@/lib/lights";
 import { registerEffectTicker, renderState } from "@/lib/render/renderClock";
@@ -121,6 +123,7 @@ const SceneMesh = memo(function SceneMesh({ obj }: { obj: MeshObject }) {
   const cutGeometry = useCutGeometry(obj);
   // A cutter is a tool: drawn as a see-through wireframe, hidden in renders.
   const isCutter = useSceneStore((s) => cutterIds(s.objects).has(obj.id));
+  useEffect(() => (mesh ? registerObject3D(obj.id, mesh) : undefined), [mesh, obj.id]);
 
   return (
     <>
@@ -226,6 +229,7 @@ const SceneLight = memo(function SceneLight({ obj }: { obj: LightObject }) {
   const directional = l.kind !== "point";
   const power = l.on ? l.intensity : 0;
   const animated = l.on && l.effect !== "none" && obj.visible;
+  useEffect(() => (group ? registerObject3D(obj.id, group) : undefined), [group, obj.id]);
 
   return (
     <>
@@ -316,11 +320,20 @@ export function SceneObjects() {
       {order.map((id) => {
         const obj = objects[id];
         if (!obj) return null;
-        if (obj.type === "mesh") return <SceneMesh key={id} obj={obj} />;
-        if (obj.type === "model") return <SceneModel key={id} obj={obj} />;
         if (obj.type === "camera") return <SceneCamera key={id} obj={obj} />;
-        return <SceneLight key={id} obj={obj} />;
+        return (
+          <ObjectSlot key={id} obj={obj}>
+            {obj.type === "mesh" ? (
+              <SceneMesh obj={obj} />
+            ) : obj.type === "model" ? (
+              <SceneModel obj={obj} />
+            ) : (
+              <SceneLight obj={obj} />
+            )}
+          </ObjectSlot>
+        );
       })}
+      <AttachmentDriver />
     </>
   );
 }

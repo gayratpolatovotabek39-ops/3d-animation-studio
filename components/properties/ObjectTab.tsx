@@ -7,6 +7,7 @@ import { MathUtils } from "three";
 import { NumberField } from "@/components/ui/NumberField";
 import { Checkbox, Section } from "@/components/ui/Section";
 import { CutSection } from "./CutSection";
+import { ParentPicker, ShowRangeControls, SpotPicker } from "@/components/nodes/AttachControls";
 import { EffectsSection } from "./EffectsSection";
 import { PhysicsSection } from "./PhysicsSection";
 import { addStrip, deleteSelected, duplicateSelected } from "@/lib/editorActions";
@@ -373,6 +374,20 @@ export function ObjectTab({ obj }: { obj: SceneObject }) {
       </Section>
 
       {obj.type === "mesh" && <CutSection obj={obj} />}
+
+      {obj.type !== "camera" && (
+        <Section title="Bog'lanish (qayerda, qachon)" defaultOpen={!!obj.attach || !!obj.show}>
+          <ParentPicker obj={obj} />
+          <SpotPicker obj={obj} />
+          <ShowRangeControls obj={obj} />
+          {obj.attach && (
+            <p className="text-[10px] leading-snug text-ed-muted">
+              Bog&apos;langan obyektning joyi (Location) endi ota obyektga nisbatan: uni surib, qo&apos;ldan qanchalik
+              uzoqda chiqishini sozlang.
+            </p>
+          )}
+        </Section>
+      )}
 
       <PathSection obj={obj} />
 

@@ -3,6 +3,7 @@ import { createDefaultWorld, createLightProps, rotationAimingAt } from "@/lib/li
 import { createDefaultMaterial } from "@/lib/materials/presets";
 import { bakePathKeys } from "@/lib/trajectory";
 import type {
+  Attachment,
   CharacterEffect,
   CameraObject,
   ClipStrip,
@@ -15,6 +16,7 @@ import type {
   PhysicsProps,
   SceneObject,
   ShapeCut,
+  ShowRange,
   Trajectory,
   Vec3,
   WorldSettings,
@@ -69,6 +71,10 @@ interface SceneState {
   setPhysics: (id: string, physics: PhysicsProps | null) => void;
   /** Attach a character effect (or null to remove it). */
   setEffect: (id: string, effect: CharacterEffect | null) => void;
+  /** Attach to another object (or null to detach). Use lib/attachActions to keep it in place. */
+  setAttach: (id: string, attach: Attachment | null) => void;
+  /** Frames the object is visible in (null = always). */
+  setShow: (id: string, show: ShowRange | null) => void;
 
   updateWorld: (patch: Partial<WorldSettings>) => void;
 
@@ -189,6 +195,10 @@ export const useSceneStore = create<SceneState>()((set) => ({
   setPhysics: (id, physics) => set((s) => patchObject(s, id, (obj) => ({ ...obj, physics }))),
 
   setEffect: (id, effect) => set((s) => patchObject(s, id, (obj) => ({ ...obj, effect }))),
+
+  setAttach: (id, attach) => set((s) => patchObject(s, id, (obj) => ({ ...obj, attach }))),
+
+  setShow: (id, show) => set((s) => patchObject(s, id, (obj) => ({ ...obj, show }))),
 
   updateWorld: (patch) => set((s) => ({ world: { ...s.world, ...patch } })),
 }));

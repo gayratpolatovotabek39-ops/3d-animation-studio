@@ -13,6 +13,7 @@ import type {
   Vec3,
 } from "@/types/scene";
 import { withKeyframe } from "@/lib/animation";
+import { detachChildrenOf } from "@/lib/attach/attachActions";
 import { DEFAULT_FOV, lookRotation, newAimKey, pointAhead } from "@/lib/camera";
 import { newStrip } from "@/lib/models/strips";
 import { clipDuration } from "@/lib/animation/motions";
@@ -185,9 +186,9 @@ export function addAimKey(cameraId: string, targetId: string | null) {
 }
 
 /** Place a new instance of an imported model at the origin and select it. */
-export function addModelInstance(modelId: string) {
+export function addModelInstance(modelId: string): string | null {
   const asset = useAssetStore.getState().models[modelId];
-  if (!asset) return;
+  if (!asset) return null;
   const obj: ModelObject = {
     id: newId(),
     name: uniqueName(asset.name),
@@ -203,6 +204,7 @@ export function addModelInstance(modelId: string) {
   };
   useSceneStore.getState().addObject(obj);
   useSelectionStore.getState().select(obj.id);
+  return obj.id;
 }
 
 /** Add an animation strip to a model at the current frame (one clip-length long). */
@@ -282,6 +284,8 @@ export function deleteSelected() {
   const ids = selectedObjectIds();
   if (!ids.length) return;
   const scene = useSceneStore.getState();
+  // Objects hanging on a deleted one stay where they are.
+  detachChildrenOf(ids);
   for (const id of ids) scene.removeObject(id);
   // Don't leave the render camera or path editing pointing at a deleted object.
   const active = scene.world.activeCamera;

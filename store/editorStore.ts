@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export type PanelId = "library" | "properties" | "timeline";
+export type PanelId = "library" | "properties" | "timeline" | "nodes";
 interface EditorState {
   panels: Record<PanelId, boolean>;
   showGrid: boolean;
@@ -38,7 +38,7 @@ interface EditorState {
 }
 
 export const useEditorStore = create<EditorState>()((set) => ({
-  panels: { library: true, properties: true, timeline: true },
+  panels: { library: true, properties: true, timeline: true, nodes: false },
   showGrid: true,
   showGizmo: true,
 

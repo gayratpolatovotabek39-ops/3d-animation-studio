@@ -7,6 +7,7 @@ import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import { inPlaceClip, loadModelAsset, type LoadedModel } from "@/lib/models/modelLoader";
 import { motionClipFor, motionIdOf } from "@/lib/animation/motions";
 import { evaluateStrips } from "@/lib/models/strips";
+import { registerObject3D } from "@/lib/attach/registry";
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { useIsActive, useIsSelected } from "@/store/selectionStore";
@@ -108,6 +109,7 @@ export const SceneModel = memo(function SceneModel({ obj }: { obj: ModelObject }
   const [group, setGroup] = useState<Group | null>(null);
 
   const onClick = useSelectOnClick(obj.id, obj.visible);
+  useEffect(() => (group ? registerObject3D(obj.id, group) : undefined), [group, obj.id]);
 
   return (
     <>

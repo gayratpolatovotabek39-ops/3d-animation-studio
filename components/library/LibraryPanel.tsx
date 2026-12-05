@@ -28,6 +28,8 @@ import { MotionsSection } from "./MotionsSection";
 import { PeopleSection } from "./PeopleSection";
 import { ScenarioSection } from "./ScenarioSection";
 import { PropsSection } from "./PropsSection";
+import { MonstersSection } from "./MonstersSection";
+import { EffectModelsSection } from "./EffectModelsSection";
 import { VehiclesSection } from "./VehiclesSection";
 import { createModelAsset, MODEL_ACCEPT } from "@/lib/models/modelLoader";
 import { useAssetStore } from "@/store/assetStore";
@@ -252,6 +254,8 @@ export function LibraryPanel() {
         <MotionsSection />
         <ModelAnimations />
         <PeopleSection />
+        <MonstersSection />
+        <EffectModelsSection />
         <VehiclesSection />
         <PropsSection />
         {categories.map((cat) => (

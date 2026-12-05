@@ -16,10 +16,12 @@ interface ModelGridSectionProps<T extends GridItem> {
   items: T[];
   thumb: (item: T) => string;
   add: (item: T) => Promise<void>;
+  /** Hint under the grid. */
+  note?: string;
 }
 
 /** A library section of bundled models in groups, shown as thumbnails (Vehicles, Props…). */
-export function ModelGridSection<T extends GridItem>({ title, groups, items, thumb, add }: ModelGridSectionProps<T>) {
+export function ModelGridSection<T extends GridItem>({ title, groups, items, thumb, add, note }: ModelGridSectionProps<T>) {
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -65,6 +67,7 @@ export function ModelGridSection<T extends GridItem>({ title, groups, items, thu
           </LibrarySection>
         ))}
         {error && <p className="text-[10px] text-red-300">{error}</p>}
+        {note && <p className="text-[9px] leading-snug text-ed-muted">{note}</p>}
       </div>
     </LibrarySection>
   );

@@ -106,6 +106,7 @@ export function Toolbar() {
         { label: "Asset Library", checked: panels.library, onSelect: () => togglePanel("library") },
         { label: "Outliner & Properties", checked: panels.properties, onSelect: () => togglePanel("properties") },
         { label: "Timeline", checked: panels.timeline, onSelect: () => togglePanel("timeline") },
+        { label: "Tugunlar (Node Editor)", checked: panels.nodes, onSelect: () => togglePanel("nodes") },
         { type: "separator" },
         { label: "Grid Floor", checked: showGrid, onSelect: toggleGrid },
         { label: "Navigation Gizmo", checked: showGizmo, onSelect: toggleGizmo },

@@ -115,6 +115,24 @@ export interface PhysicsProps {
  */
 export type CharacterEffect = "ink" | "cyan" | "white";
 
+/**
+ * "Where": the object is attached to another object (a character, a car…),
+ * optionally to one of its bones (a hand, the head). While attached, the
+ * object's position / rotation / scale are relative to that spot, so it moves
+ * with it — like parenting in Blender (Ctrl+P → Bone).
+ */
+export interface Attachment {
+  parentId: string;
+  /** Bone name inside the parent model; null = the parent's origin. */
+  bone: string | null;
+}
+
+/** "When": the object is only shown between these frames (inclusive). */
+export interface ShowRange {
+  start: number;
+  end: number;
+}
+
 interface BaseObject {
   id: string;
   name: string;
@@ -130,6 +148,10 @@ interface BaseObject {
   physics?: PhysicsProps | null;
   /** Character effect (meshes and models); absent/null = none. One effect per object. */
   effect?: CharacterEffect | null;
+  /** Attached to another object (absent/null = free in the scene). */
+  attach?: Attachment | null;
+  /** Only visible in this frame range (absent/null = always). */
+  show?: ShowRange | null;
 }
 
 export type Easing = "linear" | "ease" | "constant";
@@ -341,4 +363,6 @@ export interface WorldSettings {
   weather?: WeatherSettings;
   physics?: PhysicsWorldSettings;
   bloom?: BloomSettings;
+  /** Node editor: where each object's node sits (pixels), by object id. */
+  nodeLayout?: Record<string, [number, number]>;
 }
