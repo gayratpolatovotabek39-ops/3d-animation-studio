@@ -5,6 +5,8 @@ import type { RootState } from "@react-three/fiber";
 import { Box3, Vector3, type Object3D } from "three";
 import { useSceneStore } from "@/store/sceneStore";
 import { useSelectionStore } from "@/store/selectionStore";
+import { useMeshEditStore } from "@/store/meshEditStore";
+import { meshRectSelect } from "@/lib/modeling/meshEditActions";
 
 type Rect = { x0: number; y0: number; x1: number; y1: number };
 
@@ -69,9 +71,11 @@ export function BoxSelect({ three }: { three: RefObject<(() => RootState) | null
       wrap.style.cursor = v ? "crosshair" : ""; // the overlay takes no events, so style the wrapper
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === "KeyQ" && !isTypingTarget(e.target) && !e.altKey) setQ(true);
+      // B works too while editing a mesh (Blender's box select key in Edit Mode).
+      const b = e.code === "KeyB" && !!useMeshEditStore.getState().objectId;
+      if ((e.code === "KeyQ" || b) && !isTypingTarget(e.target) && !e.altKey && !e.ctrlKey) setQ(true);
     };
-    const onKeyUp = (e: KeyboardEvent) => e.code === "KeyQ" && setQ(false);
+    const onKeyUp = (e: KeyboardEvent) => (e.code === "KeyQ" || e.code === "KeyB") && setQ(false);
     const onBlur = () => setQ(false); // avoid a "stuck" key after alt-tab
 
     const current = (e: PointerEvent): Rect => {
@@ -102,6 +106,8 @@ export function BoxSelect({ three }: { three: RefObject<(() => RootState) | null
       setRect(null);
       const get = three.current;
       if (!get) return;
+      // Edit Mode: vertices / edges / faces inside the box.
+      if (meshRectSelect(r, e.ctrlKey || e.metaKey ? "remove" : e.shiftKey ? "add" : "set")) return get().invalidate();
       const sel = useSelectionStore.getState();
       const tiny = r.x1 - r.x0 < 3 && r.y1 - r.y0 < 3;
       const ids = tiny ? [] : objectsInRect(get(), r);

@@ -24,6 +24,11 @@ import { BrushTool } from "./BrushTool";
 import { Weather } from "./Weather";
 import { Wind } from "./Wind";
 import { Landscape } from "./Landscape";
+import { useChainStore } from "@/store/chainStore";
+import { useMeshEditStore } from "@/store/meshEditStore";
+import { MeshEditToolbar } from "./MeshEditToolbar";
+import { ModeSwitcher } from "./ModeSwitcher";
+import { ViewNavigation } from "./ViewNavigation";
 
 /**
  * Procedural studio environment for reflections (metals look black without one).
@@ -143,6 +148,8 @@ export default function Viewport() {
         // Shift+click on empty space keeps the selection.
         onPointerMissed={(e) => {
           const sel = useSelectionStore.getState();
+          // Placing or posing bones: a click that misses the object keeps working on it.
+          if (useChainStore.getState().mode || useMeshEditStore.getState().objectId) return;
           if (!sel.isTransforming && !e.shiftKey) sel.select(null);
         }}
       >
@@ -185,6 +192,7 @@ export default function Viewport() {
           // Left-drag orbits, middle/right-drag pans, wheel zooms.
           mouseButtons={{ LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.PAN, RIGHT: MOUSE.PAN }}
         />
+        <ViewNavigation />
 
         {showGizmo && (
           // With bloom on, BloomPass draws the scene (priority 1); the gizmo then only overlays (priority 2).
@@ -194,6 +202,8 @@ export default function Viewport() {
         )}
       </Canvas>
       <BoxSelect three={three} />
+      <ModeSwitcher />
+      <MeshEditToolbar />
     </div>
   );
 }

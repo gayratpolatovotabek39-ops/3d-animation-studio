@@ -97,9 +97,12 @@ export function boneKey(name: string): string | null {
   const tokens = name
     .replace(/^mixamorig\d*:?/i, "")
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    // A side letter glued to the part: "LThigh", "RArmPalm" (Sketchfab / 3ds Max rigs).
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
     .toLowerCase()
     .split(/[^a-z0-9]+/)
-    .filter((t) => t && !/^(def|org|mch|bip\d*|armature|bone|jnt|j)$/.test(t));
+    // Rig prefixes ("Base_Human003…") and node numbers ("…_02") say nothing about the body part.
+    .filter((t) => t && !/^\d+$/.test(t) && !/^(def|org|mch|bip\d*|armature|bone|jnt|j|base|human\d*|char(acter)?\d*)$/.test(t));
   if (!tokens.length || tokens.some((t) => SKIP.test(t))) return null;
   let side = "";
   const body = tokens.filter((t) => {
@@ -111,12 +114,17 @@ export function boneKey(name: string): string | null {
   if (!part) return null;
   if (!side) {
     if (/^(hips|pelvis)$/.test(part)) return "hips";
-    if (/^(spine\d*|abdomen|chest|upperchest|torso|waist)$/.test(part)) return "spine";
+    if (/^(spine\d*|abdomen|chest|upperchest|torso|waist|ribcage)$/.test(part)) return "spine";
     if (/^neck\d*$/.test(part)) return "neck";
     if (part === "head") return "head";
     return null;
   }
   for (const [re, key] of LIMBS) if (re.test(part)) return `${key}.${side}`;
+  // A limb group word in front ("RArmUpperarm", "LLegCalf"): try the part alone.
+  if (body.length > 1 && /^(arm|leg)$/.test(body[0])) {
+    const rest = body.slice(1).join("");
+    for (const [re, key] of LIMBS) if (re.test(rest)) return `${key}.${side}`;
+  }
   return null;
 }
 

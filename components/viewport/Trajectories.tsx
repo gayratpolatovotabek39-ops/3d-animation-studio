@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { BackSide, Plane, Vector3, type Ray } from "three";
 import { Line } from "@react-three/drei";
 import { useShallow } from "zustand/react/shallow";
 import { poseAt } from "@/lib/animation";
@@ -54,19 +55,51 @@ function editPath(objectId: string, fn: (points: Vec3[]) => Vec3[]) {
   if (obj?.path) useSceneStore.getState().setPath(objectId, { ...obj.path, points: fn(obj.path.points) });
 }
 
-const toPoint = (x: number, z: number): Vec3 => [+x.toFixed(2), 0, +z.toFixed(2)];
+const toPoint = (x: number, z: number, y = 0): Vec3 => [+x.toFixed(2), +Math.max(0, y).toFixed(2), +z.toFixed(2)];
+
+const AXIS_COLORS = { x: "#ff3653", y: "#8adb00", z: "#2c8fff" } as const;
+const UP = new Vector3(0, 1, 0);
+const hitPlane = new Plane();
+const hit = new Vector3();
+
+/**
+ * Where a click puts a point, locked to an axis through `anchor` (Blender: G
+ * then X / Y / Z). Free = on the horizontal plane at the anchor's height.
+ * X / Z slide along that axis on the same plane; Y goes straight up or down
+ * from the anchor (the point of the vertical line nearest to the mouse ray).
+ */
+function constrainedPoint(ray: Ray, anchor: Vec3, axis: "x" | "y" | "z" | null): Vec3 | null {
+  const a = new Vector3(...anchor);
+  if (axis === "y") {
+    // Closest point between the vertical line through the anchor and the ray.
+    const w = a.clone().sub(ray.origin);
+    const b = UP.dot(ray.direction);
+    const d = UP.dot(w), e = ray.direction.dot(w);
+    const denom = 1 - b * b;
+    if (denom < 1e-6) return null; // looking straight down the line
+    const t = (b * e - d) / denom;
+    return toPoint(a.x, a.z, a.y + t);
+  }
+  hitPlane.setFromNormalAndCoplanarPoint(UP, a);
+  if (!ray.intersectPlane(hitPlane, hit)) return null;
+  if (axis === "x") return toPoint(hit.x, a.z, a.y);
+  if (axis === "z") return toPoint(a.x, hit.z, a.y);
+  return toPoint(hit.x, hit.z, a.y);
+}
 
 /**
  * Path editing (Chizma Sahna style): click the ground to add a point after the
- * selected one, drag points to move them, X/Delete removes the selected point,
- * Enter/Esc finishes.
+ * selected one, drag points to move them, Delete removes the selected point,
+ * Enter/Esc finishes. X / Y / Z lock new points (and dragged ones) to an axis
+ * through the selected point — Y lifts the path into the air.
  */
 function PathDrawer({ objectId, color }: { objectId: string; color: string }) {
   const setDrawingPathFor = useEditorStore((s) => s.setDrawingPathFor);
+  const axis = useEditorStore((s) => s.pathAxis);
   const points = useSceneStore((s) => s.objects[objectId]?.path?.points) ?? [];
   const get = useThree((s) => s.get);
   const [sel, setSel] = useState(-1);
-  const dragging = useRef(false);
+  const dragging = useRef<Vec3 | null>(null);
   const justDragged = useRef(false);
   const stroke = useRef<Vec3[] | null>(null);
 
@@ -74,16 +107,27 @@ function PathDrawer({ objectId, color }: { objectId: string; color: string }) {
     const controls = get().controls as unknown as { enabled: boolean } | null;
     if (controls) controls.enabled = enabled;
   };
+  // The point new points grow from (the selected one, else the last one).
+  const anchorIndex = sel >= 0 && sel < points.length ? sel : points.length - 1;
+  const anchor: Vec3 = points[anchorIndex] ?? [0, 0, 0];
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el?.closest("input, textarea, select")) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === "Enter" || e.code === "Escape") {
         e.preventDefault();
         e.stopImmediatePropagation(); // don't also deselect
         setDrawingPathFor(null);
-      } else if (e.code === "Backspace" || e.code === "KeyX" || e.code === "Delete") {
+      } else if (e.code === "KeyX" || e.code === "KeyY" || e.code === "KeyZ") {
+        // Axis lock, like Blender's G → X / Y / Z (press again to free it).
+        e.preventDefault();
+        e.stopImmediatePropagation(); // X would delete the object
+        const a = e.code === "KeyX" ? "x" : e.code === "KeyY" ? "y" : "z";
+        const ed = useEditorStore.getState();
+        ed.setPathAxis(ed.pathAxis === a ? null : a);
+      } else if (e.code === "Backspace" || e.code === "Delete") {
         e.preventDefault();
         e.stopImmediatePropagation(); // don't delete the object
         editPath(objectId, (pts) => {
@@ -105,7 +149,7 @@ function PathDrawer({ objectId, color }: { objectId: string; color: string }) {
         return;
       }
       if (!dragging.current) return;
-      dragging.current = false;
+      dragging.current = null;
       justDragged.current = true;
       setOrbit(true);
     };
@@ -125,7 +169,9 @@ function PathDrawer({ objectId, color }: { objectId: string; color: string }) {
     }
     if (e.delta > 2) return; // orbit drag
     e.stopPropagation();
-    const p = toPoint(e.point.x, e.point.z);
+    // The very first point always lands on the ground where clicked.
+    const p = points.length ? constrainedPoint(e.ray, anchor, axis) : constrainedPoint(e.ray, [0, 0, 0], null);
+    if (!p) return;
     editPath(objectId, (pts) => {
       const at = sel >= 0 ? sel + 1 : pts.length;
       setSel(at);
@@ -136,8 +182,10 @@ function PathDrawer({ objectId, color }: { objectId: string; color: string }) {
   // ----- freehand: hold the left button and draw -----
   const onGroundDown = (e: ThreeEvent<PointerEvent>) => {
     if (useEditorStore.getState().pathTool !== "freehand" || e.button !== 0) return;
+    const p = constrainedPoint(e.ray, [0, 0, 0], null);
+    if (!p) return;
     e.stopPropagation();
-    stroke.current = [toPoint(e.point.x, e.point.z)];
+    stroke.current = [p];
     setOrbit(false);
     editPath(objectId, () => stroke.current ?? []);
   };
@@ -145,49 +193,69 @@ function PathDrawer({ objectId, color }: { objectId: string; color: string }) {
   const onGroundMove = (e: ThreeEvent<PointerEvent>) => {
     const s = stroke.current;
     if (s) {
-      const p = toPoint(e.point.x, e.point.z);
+      const p = constrainedPoint(e.ray, [0, 0, 0], null);
+      if (!p) return;
       const last = s[s.length - 1];
       if (Math.hypot(p[0] - last[0], p[2] - last[2]) < 0.3) return;
       s.push(p);
       editPath(objectId, () => s.slice());
       return;
     }
-    if (!dragging.current || sel < 0) return;
-    const p = toPoint(e.point.x, e.point.z);
-    editPath(objectId, (pts) => pts.map((q, i) => (i === sel ? p : q)));
+    const start = dragging.current;
+    if (!start || sel < 0) return;
+    // A dragged point moves on its own height, or only along the locked axis.
+    const p = constrainedPoint(e.ray, start, axis);
+    if (p) editPath(objectId, (pts) => pts.map((q, i) => (i === sel ? p : q)));
   };
 
   return (
     <>
-      <mesh
-        rotation-x={-Math.PI / 2}
-        onClick={onGroundClick}
-        onPointerDown={onGroundDown}
-        onPointerMove={onGroundMove}
-        userData={{ editorOnly: true }}
-      >
-        <planeGeometry args={[400, 400]} />
-        <meshBasicMaterial visible={false} />
+      {/* Catches clicks everywhere (also in the sky, for points raised along Y). */}
+      <mesh onClick={onGroundClick} onPointerDown={onGroundDown} onPointerMove={onGroundMove} userData={{ editorOnly: true }}>
+        <sphereGeometry args={[400, 16, 12]} />
+        <meshBasicMaterial visible={false} side={BackSide} />
       </mesh>
-      {points.map((p, i) => (
-        <mesh
-          key={i}
-          position={[p[0], p[1] + 0.2, p[2]]}
-          renderOrder={999}
+      {axis && points.length > 0 && (
+        // The locked axis through the point new points grow from (Blender's axis line).
+        <Line
+          points={
+            axis === "y"
+              ? [[anchor[0], 0, anchor[2]], [anchor[0], anchor[1] + 60, anchor[2]]]
+              : axis === "x"
+                ? [[anchor[0] - 60, anchor[1] + LIFT, anchor[2]], [anchor[0] + 60, anchor[1] + LIFT, anchor[2]]]
+                : [[anchor[0], anchor[1] + LIFT, anchor[2] - 60], [anchor[0], anchor[1] + LIFT, anchor[2] + 60]]
+          }
+          color={AXIS_COLORS[axis]}
+          lineWidth={1.5}
+          depthTest={false}
+          renderOrder={998}
           userData={{ editorOnly: true }}
-          onPointerDown={(e) => {
-            if (e.button !== 0) return;
-            e.stopPropagation();
-            setSel(i);
-            dragging.current = true;
-            setOrbit(false);
-          }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <sphereGeometry args={[i === sel ? 0.16 : 0.12, 14, 10]} />
-          {/* orange = selected, green = start */}
-          <meshBasicMaterial color={i === sel ? "#ffa21a" : i === 0 ? "#2c8a57" : color} depthTest={false} />
-        </mesh>
+        />
+      )}
+      {points.map((p, i) => (
+        <group key={i}>
+          {/* Raised points get a thin stem down to the ground, to read their height. */}
+          {p[1] > 0.05 && (
+            <Line points={[[p[0], 0, p[2]], [p[0], p[1], p[2]]]} color={color} lineWidth={1} dashed dashSize={0.1} gapSize={0.08} userData={{ editorOnly: true }} />
+          )}
+          <mesh
+            position={[p[0], p[1] + 0.2, p[2]]}
+            renderOrder={999}
+            userData={{ editorOnly: true }}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.stopPropagation();
+              setSel(i);
+              dragging.current = p;
+              setOrbit(false);
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <sphereGeometry args={[i === sel ? 0.16 : 0.12, 14, 10]} />
+            {/* orange = selected, green = start */}
+            <meshBasicMaterial color={i === sel ? "#ffa21a" : i === 0 ? "#2c8a57" : color} depthTest={false} />
+          </mesh>
+        </group>
       ))}
     </>
   );

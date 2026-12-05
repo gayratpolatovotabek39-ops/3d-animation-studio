@@ -8,7 +8,7 @@ import {
   Vector3,
   type Material,
   type Mesh,
-  type Object3D,
+  Object3D,
 } from "three";
 import { poseAt } from "@/lib/animation";
 import type { BoneChain, ChainKind, SceneObject, Vec3 } from "@/types/scene";
@@ -30,17 +30,24 @@ export const CHAIN_KIND_LABELS: Record<ChainKind, string> = {
   wing: "🪽 Qanot (qoqadi)",
   tail: "🐉 Dum (yonga tebranadi)",
   free: "🎗 Erkin (faqat silkinadi)",
+  manual: "✋ Qo'lda (kadrlarda o'zingiz burasiz)",
 };
+
+/** Joints a chain has bones at (the last point only marks the tip, unless there are just two). */
+export const chainBoneCount = (c: BoneChain) => (c.points.length > 2 ? c.points.length - 1 : c.points.length === 2 ? 1 : 0);
+
+/** Chains that are built into bones (at least two joints, no longer being placed). */
+export const builtChains = (chains: BoneChain[] | undefined) => (chains ?? []).filter((c) => c.points.length > 1 && !c.editing);
 
 export function newChain(kind: ChainKind, n: number): BoneChain {
   return {
     id: crypto.randomUUID().slice(0, 6),
-    name: `${kind === "wing" ? "Qanot" : kind === "tail" ? "Dum" : "Suyak"} ${n}`,
+    name: `${kind === "wing" ? "Qanot" : kind === "tail" ? "Dum" : kind === "manual" ? "Suyak" : "Erkin"} ${n}`,
     points: [],
     parent: null,
     radius: 0,
     kind,
-    amplitude: kind === "wing" ? 35 : kind === "tail" ? 18 : 8,
+    amplitude: kind === "wing" ? 35 : kind === "tail" ? 18 : kind === "manual" ? 0 : 8,
     speed: kind === "wing" ? 2.2 : 1,
     inertia: 1,
     matchMotion: true,
@@ -49,11 +56,17 @@ export function newChain(kind: ChainKind, n: number): BoneChain {
 
 /** Bone name of joint i of a chain. */
 export const chainBoneName = (chainId: string, i: number) => `chain_${chainId}_${i}`;
+/** The chain's tip: an empty marker under its last bone (not skinned), so the tip can be shown posed. */
+export const chainTipName = (chainId: string) => `chain_${chainId}_tip`;
+/** Every joint of a built chain in order: its bones, then its tip. */
+export const chainJointNames = (c: BoneChain) => [
+  ...Array.from({ length: chainBoneCount(c) }, (_, i) => chainBoneName(c.id, i)),
+  chainTipName(c.id),
+];
 
 /** Changes when the chains' shape changes (reload needed); motion settings don't count. */
 export const chainsKey = (chains: BoneChain[] | undefined) =>
-  (chains ?? [])
-    .filter((c) => c.points.length > 1)
+  builtChains(chains)
     .map((c) => `${c.id}:${c.parent}:${c.radius.toFixed(4)}:${c.points.map((p) => p.map((v) => v.toFixed(4)).join(",")).join(";")}`)
     .join("|");
 
@@ -164,7 +177,7 @@ const smooth = (t: number) => {
  * needs to move them.
  */
 export function applyBoneChains(root: Object3D, chains: BoneChain[] | undefined): ChainRig[] {
-  const list = (chains ?? []).filter((c) => c.points.length > 1);
+  const list = builtChains(chains);
   if (!list.length) return [];
   const skeleton = ensureSkinned(root);
   root.updateMatrixWorld(true);
@@ -180,8 +193,9 @@ export function applyBoneChains(root: Object3D, chains: BoneChain[] | undefined)
 
   list.forEach((chain) => {
     const pts = chain.points.map((p) => new Vector3(...p));
+    // A chain may hang on a bone of an earlier chain (an arm on a hand-placed spine).
     const parent =
-      (chain.parent && bodyBones.find((b) => b.name === chain.parent)) ||
+      (chain.parent && [...bodyBones, ...added].find((b) => b.name === chain.parent)) ||
       bodyBones.reduce((best, b) => (bonePos(b).distanceTo(pts[0]) < bonePos(best).distanceTo(pts[0]) ? b : best), bodyBones[0]);
     // Bones keep the parent's orientation; each sits at its joint.
     const parentModel = new Matrix4().multiplyMatrices(rootInv, parent.matrixWorld);
@@ -203,6 +217,12 @@ export function applyBoneChains(root: Object3D, chains: BoneChain[] | undefined)
       up = b;
     });
     added.push(...bones);
+    const tip = new Object3D();
+    tip.name = chainTipName(chain.id);
+    up.add(tip);
+    up.updateMatrixWorld(true);
+    tip.position.copy(root.localToWorld(pts[pts.length - 1].clone()));
+    up.worldToLocal(tip.position);
 
     const total = Math.max(chainLength(chain.points), 1e-6);
     const r = chainRadius(chain);
@@ -349,6 +369,11 @@ export function driveChains(
   for (const rig of rigs) {
     const chain = chains?.find((c) => c.id === rig.chainId);
     if (!chain) continue;
+    // Posed by hand only: the bone keys turn it (see boneKeys.ts).
+    if (chain.kind === "manual") {
+      rig.bones.forEach((name, i) => root.getObjectByName(name)?.quaternion.copy(rig.rest[i]));
+      continue;
+    }
     const m = chainMotion(obj, fps, Math.max(frame, frameEnd), chain.inertia);
     const f = Math.max(0, Math.min(m.lag.length - 1, frame));
     const t = frame / fps;

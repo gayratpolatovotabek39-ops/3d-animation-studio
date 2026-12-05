@@ -111,9 +111,10 @@ function updateLifts() {
   for (const l of lifts) {
     const obj = objects[l.id];
     let y = 0;
-    if (obj?.path && obj.path.followGround !== false && !obj.attach) {
+    if (obj?.path && !obj.attach) {
       const s = samplePath(obj.path, frame);
-      if (s) y = groundAlongPath(obj, objects, s.u);
+      // Solid ground under the path, plus the path's own height (points raised along Y: flying, jumping).
+      if (s) y = (obj.path.followGround !== false ? groundAlongPath(obj, objects, s.u) : 0) + s.y;
     }
     if (l.group.position.y !== y) {
       l.group.position.y = y;

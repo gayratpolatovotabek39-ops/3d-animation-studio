@@ -10,7 +10,8 @@ import { motionClipName, motionIdOf, motionLoops } from "@/lib/animation/motions
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { RigSection } from "@/components/rig/RigSection";
-import { ChainSection } from "@/components/rig/ChainSection";
+import { BoneSection } from "@/components/rig/BoneSection";
+import { HoldSection } from "@/components/rig/HoldSection";
 import { FingerSection } from "@/components/rig/FingerSection";
 import { LookSection } from "@/components/rig/LookSection";
 import { ClothSection } from "./ClothSection";
@@ -187,7 +188,8 @@ export function AnimationTab({ obj }: { obj: ModelObject }) {
         ))}
       </Section>
 
-      <ChainSection obj={obj} asset={asset} />
+      <BoneSection obj={obj} />
+      <HoldSection obj={obj} />
 
       <FingerSection obj={obj} asset={asset} />
       <LookSection obj={obj} asset={asset} />

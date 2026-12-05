@@ -19,6 +19,8 @@ export function getPathCurve(path: Trajectory): CatmullRomCurve3 | null {
 export interface PathSample {
   x: number;
   z: number;
+  /** Height of the path here (points drawn up the Y axis lift the object off the ground). */
+  y: number;
   /** Heading around Y (radians) so the object's +Z faces the travel direction. */
   yaw: number;
   /** How far along the path it is (0 = first point, 1 = last), by length. */
@@ -79,7 +81,7 @@ export function samplePath(path: Trajectory, frame: number): PathSample | null {
     if (w > 0 && w < 1) yaw = lerpAngle(ahead, ahead + Math.PI, w);
   }
   if (path.backwards) yaw += Math.PI;
-  return { x: p.x, z: p.z, yaw, u };
+  return { x: p.x, y: p.y, z: p.z, yaw, u };
 }
 
 /** Walking / running speeds (m/s) used to time a path, as in Chizma Sahna. */

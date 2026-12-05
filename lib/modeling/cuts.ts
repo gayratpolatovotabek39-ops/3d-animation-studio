@@ -13,6 +13,7 @@ import {
 } from "three";
 import { ADDITION, Brush, Evaluator, INTERSECTION, SUBTRACTION, type CSGOperation } from "three-bvh-csg";
 import { extrudeFace } from "./faceEdit";
+import { buildEditGeometry } from "./editMesh";
 import { createRampGeometry } from "./ramp";
 import type { BooleanOp, CutAxis, MeshObject, PrimitiveType, SceneObject, ShapeCut } from "@/types/scene";
 
@@ -60,6 +61,11 @@ const shapeBases = new Map<PrimitiveType, BufferGeometry | null>();
 export function shapeBaseGeometry(type: PrimitiveType): BufferGeometry | null {
   if (!shapeBases.has(type)) shapeBases.set(type, type === "plane" ? new PlaneGeometry(1, 1, 1, 1) : basicGeometry(type));
   return shapeBases.get(type) ?? null;
+}
+
+/** The shape cuts start from: its Edit Mode mesh, or the plain shape (a fresh copy). */
+function objectBaseGeometry(obj: MeshObject): BufferGeometry | null {
+  return obj.editMesh ? buildEditGeometry(obj.editMesh) : basicGeometry(obj.geometry);
 }
 
 const OPS: Record<BooleanOp, CSGOperation> = {
@@ -117,7 +123,7 @@ export function buildCutGeometry(
   upTo?: number,
 ): BufferGeometry | null {
   const cuts = (obj.cuts ?? []).slice(0, upTo);
-  const base = basicGeometry(obj.geometry);
+  const base = objectBaseGeometry(obj);
   if (!cuts.length || !base) {
     base?.dispose();
     return null;
@@ -169,7 +175,7 @@ export function buildCutGeometry(
 
 /** The shape before step `index` (for picking faces), or the plain shape. */
 export function geometryBefore(obj: MeshObject, cutters: (SceneObject | null)[], index: number): BufferGeometry | null {
-  return index > 0 ? buildCutGeometry(obj, cutters, index) : basicGeometry(obj.geometry);
+  return index > 0 ? buildCutGeometry(obj, cutters, index) : objectBaseGeometry(obj);
 }
 
 /** Ids of every object used as a cutter by some other object (cached per scene state). */

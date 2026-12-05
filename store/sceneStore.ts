@@ -25,6 +25,7 @@ import type {
   LookSettings,
   OutlinerFolder,
   ShapeDeform,
+  EditMesh,
 } from "@/types/scene";
 
 export interface TransformPatch {
@@ -78,6 +79,10 @@ interface SceneState {
   setFingers: (id: string, fingers: FingerPose | null) => void;
   /** Model-only: head / eye tracking (null = off). */
   setLook: (id: string, look: LookSettings | null) => void;
+  /** Hand-placed bones, their keys and saved bone animations (any object). */
+  setBones: (id: string, patch: Partial<Pick<SceneObject, "boneChains" | "boneKeys" | "boneAnims">>) => void;
+  /** Mesh-only: Edit Mode mesh (null = back to the plain shape). */
+  setEditMesh: (id: string, editMesh: EditMesh | null) => void;
   /** Mesh-only: shape deform (null = none). */
   setDeform: (id: string, deform: ShapeDeform | null) => void;
   /** Outliner folders (the list itself; objects point to them with `folder`). */
@@ -237,6 +242,8 @@ export const useSceneStore = create<SceneState>()((set) => ({
   setCloth: (id, cloth) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, cloth })))),
   setFingers: (id, fingers) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, fingers })))),
   setLook: (id, look) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, look })))),
+  setBones: (id, patch) => set((s) => patchObject(s, id, (obj) => ({ ...obj, ...patch }) as SceneObject)),
+  setEditMesh: (id, editMesh) => set((s) => patchObject(s, id, onlyMesh((obj) => ({ ...obj, editMesh })))),
   setDeform: (id, deform) => set((s) => patchObject(s, id, onlyMesh((obj) => ({ ...obj, deform })))),
 
   setFolders: (folders) => set((s) => ({ world: { ...s.world, folders } })),

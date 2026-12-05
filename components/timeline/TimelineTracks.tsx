@@ -4,6 +4,7 @@ import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNo
 import { useTimelineStore, type TimelineItem } from "@/store/timelineStore";
 import { updateStrip } from "@/lib/editorActions";
 import { clipLabel } from "@/lib/animation/motions";
+import { boneKeyFrames } from "@/lib/animation/boneKeys";
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
@@ -103,6 +104,7 @@ export function TimelineTracks({ obj, range }: { obj: SceneObject; range: Range 
   const objects = useSceneStore((s) => s.objects);
   const motions = useAssetStore((s) => s.motions);
   const keys = obj.keyframes ?? [];
+  const boneFrames = boneKeyFrames(obj);
   const pct = (f: number) => ((f - range.frameStart) / range.span) * 100;
   const sel = useTimelineStore();
   const mine = sel.objectId === obj.id;
@@ -143,6 +145,24 @@ export function TimelineTracks({ obj, range }: { obj: SceneObject; range: Range 
           />
         ))}
       </Row>
+
+      {boneFrames.length > 0 && (
+        <Row label="Bones">
+          {boneFrames.map((f) => (
+            <button
+              key={f}
+              type="button"
+              title={`Frame ${f}: bone pose (Properties → Animation → Suyaklar)`}
+              aria-label={`Bone pose at frame ${f}`}
+              onClick={() => setFrame(f)}
+              className={`absolute top-1 h-2.5 w-2.5 -translate-x-1/2 rotate-45 border border-black/50 ${
+                f === currentFrame ? "bg-ed-orange" : "bg-[#7fd1ff] hover:bg-ed-orange"
+              }`}
+              style={{ left: `${pct(f)}%` }}
+            />
+          ))}
+        </Row>
+      )}
 
       {obj.path && obj.path.points.length > 1 && (
         <Row label="Path">

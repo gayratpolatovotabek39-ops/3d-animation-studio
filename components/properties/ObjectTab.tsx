@@ -146,6 +146,63 @@ const DIRECTIONS: { label: string; value: PathDirection; title: string }[] = [
   { label: "⇄ Borib-qaytish", value: "pingpong", title: "Oxirigacha borib, burilib, boshiga qaytib keladi" },
 ];
 
+const PATH_AXES: { axis: "x" | "y" | "z" | null; label: string; cls: string; title: string }[] = [
+  { axis: null, label: "Erkin", cls: "", title: "Yer ustida istalgan joyga" },
+  { axis: "x", label: "X", cls: "text-[#ff5a6e]", title: "Faqat X o'qi bo'ylab (X tugmasi)" },
+  { axis: "y", label: "Y ↑", cls: "text-[#9be22d]", title: "Faqat tepaga / pastga — havoda uchish, sakrash (Y tugmasi)" },
+  { axis: "z", label: "Z", cls: "text-[#4ea2ff]", title: "Faqat Z o'qi bo'ylab (Z tugmasi)" },
+];
+
+/** Axis lock for placing / dragging path points (Blender: G then X / Y / Z). */
+function PathAxisPicker() {
+  const axis = useEditorStore((s) => s.pathAxis);
+  const setAxis = useEditorStore((s) => s.setPathAxis);
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-[10px] text-ed-muted">Chizish yo&apos;nalishi (o&apos;q)</span>
+      <div className="grid grid-cols-4 gap-1">
+        {PATH_AXES.map((a) => (
+          <button
+            key={a.label}
+            type="button"
+            title={a.title}
+            onClick={() => setAxis(a.axis)}
+            className={`h-6 rounded text-[10px] font-medium ${axis === a.axis ? "bg-ed-accent text-white" : `bg-ed-field hover:bg-ed-hover ${a.cls || "text-ed-text"}`}`}
+          >
+            {a.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Every path point with its X / Y / Z (height) as numbers: exact placing. */
+function PathPointsTable({ obj }: { obj: SceneObject }) {
+  const setPath = useSceneStore((s) => s.setPath);
+  const [open, setOpen] = useState(false);
+  const path = obj.path;
+  if (!path?.points.length) return null;
+  const setPoint = (i: number, k: number, v: number) =>
+    setPath(obj.id, { ...path, points: path.points.map((p, j) => (j === i ? (p.map((c, n) => (n === k ? (k === 1 ? Math.max(0, v) : v) : c)) as Vec3) : p)) });
+  return (
+    <div className="flex flex-col gap-1">
+      <button type="button" onClick={() => setOpen(!open)} className="text-left text-[10px] text-ed-muted hover:text-ed-text">
+        {open ? "▾" : "▸"} Nuqtalar (X · Y balandlik · Z)
+      </button>
+      {open &&
+        path.points.map((p, i) => (
+          <div key={i} className="grid grid-cols-[18px_1fr_1fr_1fr] items-center gap-1">
+            <span className={`text-[10px] ${i === 0 ? "text-[#2c8a57]" : "text-ed-muted"}`}>{i + 1}</span>
+            <NumberField label="X" labelClassName="text-[#ff5a6e]" value={p[0]} step={0.05} precision={2} onChange={(v) => setPoint(i, 0, v)} />
+            <NumberField label="Y" labelClassName="text-[#9be22d]" value={p[1]} step={0.05} precision={2} min={0} max={500} onChange={(v) => setPoint(i, 1, v)} />
+            <NumberField label="Z" labelClassName="text-[#4ea2ff]" value={p[2]} step={0.05} precision={2} onChange={(v) => setPoint(i, 2, v)} />
+          </div>
+        ))}
+    </div>
+  );
+}
+
 /** Trajectory: draw a path on the ground that the object follows over the timeline. */
 function PathSection({ obj }: { obj: SceneObject }) {
   const setPath = useSceneStore((s) => s.setPath);
@@ -220,16 +277,21 @@ function PathSection({ obj }: { obj: SceneObject }) {
         </p>
       )}
       {drawing && tool === "points" && (
-        <p className="text-[10px] leading-relaxed text-ed-muted">
-          Click the ground to add a point after the selected one (green = start, orange = selected). Drag points to move
-          them, X removes the selected point, Enter finishes.
-        </p>
+        <>
+          <PathAxisPicker />
+          <p className="text-[10px] leading-relaxed text-ed-muted">
+            Yerni bosing — tanlangan nuqtadan keyin yangi nuqta qo&apos;shiladi (yashil = boshi, to&apos;q sariq = tanlangan).
+            Nuqtalarni sudrab suring. <b>X / Y / Z</b> — faqat shu o&apos;q bo&apos;ylab (Y — havoga ko&apos;tarish, uchish),
+            yana bossangiz erkin. Delete — nuqtani o&apos;chiradi, Enter — tugatish.
+          </p>
+        </>
       )}
       {path && (
         <>
           <p className="text-[10px] text-ed-muted">
             {path.points.length} points · {curve ? curve.getLength().toFixed(1) : "0"} m
           </p>
+          <PathPointsTable obj={obj} />
           <div className="grid grid-cols-2 gap-1.5">
             <NumberField
               label="Start"

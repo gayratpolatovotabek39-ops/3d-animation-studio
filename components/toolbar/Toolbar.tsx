@@ -32,6 +32,9 @@ interface Menu {
   items: MenuItem[];
 }
 
+/** Menu entry → the same key the 3D view listens for. */
+const viewKey = (code: string, altKey = false) => window.dispatchEvent(new KeyboardEvent("keydown", { code, altKey }));
+
 export function Toolbar() {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
@@ -110,6 +113,16 @@ export function Toolbar() {
         { type: "separator" },
         { label: "Grid Floor", checked: showGrid, onSelect: toggleGrid },
         { label: "Navigation Gizmo", checked: showGizmo, onSelect: toggleGizmo },
+        { type: "separator" },
+        // Same keys as Blender; ViewNavigation (inside the 3D view) handles them.
+        { label: "Old ko'rinish (Front)", shortcut: "Numpad 1", onSelect: () => viewKey("Numpad1") },
+        { label: "Yon ko'rinish (Right)", shortcut: "Numpad 3", onSelect: () => viewKey("Numpad3") },
+        { label: "Ustdan ko'rinish (Top)", shortcut: "Numpad 7", onSelect: () => viewKey("Numpad7") },
+        { label: "Tanlanganga fokus (Frame Selected)", shortcut: "Numpad .", disabled: !hasSelection, onSelect: () => viewKey("NumpadDecimal") },
+        { label: "Hammasini ko'rsatish (Frame All)", shortcut: "Home", onSelect: () => viewKey("Home") },
+        { type: "separator" },
+        { label: "Tanlanganni yashirish (Hide)", shortcut: "H", disabled: !hasSelection, onSelect: () => viewKey("KeyH") },
+        { label: "Yashirinlarni ko'rsatish (Unhide)", shortcut: "Alt+H", onSelect: () => viewKey("KeyH", true) },
       ],
     },
     {

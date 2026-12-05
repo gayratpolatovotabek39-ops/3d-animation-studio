@@ -1,8 +1,7 @@
 "use client";
 
 import { Component, memo, Suspense, use, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPortal, useThree, type ThreeEvent } from "@react-three/fiber";
-import { Line } from "@react-three/drei";
+import { useThree, type ThreeEvent } from "@react-three/fiber";
 import { AnimationMixer, Box3, Vector3, type Group, type Mesh, type Object3D, type SkinnedMesh } from "three";
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import { holdClip, inPlaceClip, loadModelAsset, loopInfo, type LoadedModel } from "@/lib/models/modelLoader";
@@ -20,6 +19,10 @@ import { poseFingers, resetFingers } from "@/lib/animation/fingers";
 import { applyLook, lookPoseAt, resetLook, setHeadHeight } from "@/lib/animation/lookAt";
 import { useShallow } from "zustand/react/shallow";
 import { RigMarkers } from "@/components/rig/RigMarkers";
+import { BoneOverlay } from "@/components/rig/BoneOverlay";
+import { applyBoneKeys } from "@/lib/animation/boneKeys";
+import { bodyJoints, publishBodyJoints } from "@/lib/animation/bodyPose";
+import { insidePoint, tryPickBone } from "@/lib/animation/bonePick";
 import { useEditorStore } from "@/store/editorStore";
 import { useIsActive, useIsSelected } from "@/store/selectionStore";
 import { useSelectOnClick } from "./selectOnClick";
@@ -72,12 +75,21 @@ function useStripAnimation(
   restClip: string | undefined,
   lookTargets: SceneObject[],
   headH: number,
+  /** Placing hand-made bones: no clips, the model as it stands in its file (where the bones are built). */
+  still = false,
 ) {
   const frame = useEditorStore((s) => s.currentFrame);
   const fps = useEditorStore((s) => s.fps);
   const invalidate = useThree((s) => s.invalidate);
   const motions = useAssetStore((s) => s.motions);
   const mixer = useMemo(() => new AnimationMixer(root), [root]);
+  // Each node of this copy paired with the file's own node (same tree), to put the file's pose back.
+  const filePose = useMemo(() => {
+    const mine: Object3D[] = [], theirs: Object3D[] = [];
+    root.traverse((o) => void mine.push(o));
+    loaded.scene.traverse((o) => void theirs.push(o));
+    return mine.length === theirs.length ? mine.map((o, i) => [o, theirs[i]] as const).filter(([o]) => o !== root) : [];
+  }, [root, loaded]);
   useEffect(() => () => void mixer.stopAllAction(), [mixer]);
 
   useEffect(() => {
@@ -87,10 +99,15 @@ function useStripAnimation(
       if (!id) return loaded.clips.get(name);
       return motions[id] ? (motionClipFor(loaded, motions[id]) ?? undefined) : undefined;
     };
-    const poses = rigging ? [] : evaluateStrips(obj.strips, frame, fps, (name) => clipOf(name)?.duration ?? 0);
+    const poses = rigging || still ? [] : evaluateStrips(obj.strips, frame, fps, (name) => clipOf(name)?.duration ?? 0);
     mixer.stopAllAction();
+    if (still) for (const [o, f] of filePose) {
+      o.position.copy(f.position);
+      o.quaternion.copy(f.quaternion);
+      o.scale.copy(f.scale);
+    }
     // A model with a broken bind pose rests in its clip's first frame.
-    const rest = !poses.length && !rigging && restClip ? loaded.clips.get(restClip) : undefined;
+    const rest = !poses.length && !rigging && !still && restClip ? loaded.clips.get(restClip) : undefined;
     if (rest) mixer.clipAction(rest).reset().play();
     // Bone setup shows the model in its rest pose, where the joints are placed.
     if (rigging) root.traverse((o) => (o as SkinnedMesh).isSkinnedMesh && (o as SkinnedMesh).skeleton.pose());
@@ -126,19 +143,31 @@ function useStripAnimation(
     resetFingers(root, loaded.fingers);
     resetLook(root, loaded.look);
     mixer.update(0);
+    // Clicks place joints on the model as it stands now: skinned bounds are measured afresh.
+    if (still) root.updateMatrixWorld(true);
+    if (still)
+      root.traverse((o) => {
+        const m = o as SkinnedMesh;
+        if (m.isSkinnedMesh) {
+          m.computeBoundingBox();
+          m.computeBoundingSphere();
+        }
+      });
     // ✋ Fist / spread / thumb on top of the animation.
-    if (!rigging) poseFingers(root, loaded.fingers, obj.fingers);
+    if (!rigging && !still) poseFingers(root, loaded.fingers, obj.fingers);
     for (const [node, c] of carry) {
       const bone = root.getObjectByName(node);
       if (bone) bone.position.add(c);
     }
     // 👀 Head, neck and eyes turn towards what the character looks at.
-    if (!rigging && loaded.look && obj.look?.enabled) {
+    if (!rigging && !still && loaded.look && obj.look?.enabled) {
       const pose = lookPoseAt(obj, lookTargets, frame, fps, headH);
       if (pose) applyLook(root, loaded.look, pose);
     }
+    // 🧍 Hand posing (Pose Mode): head, arms, legs turned on the timeline, on top of everything.
+    if (!rigging && !still) applyBoneKeys(root, bodyJoints(root).map((j) => j.name), obj.boneKeys, frame);
     invalidate();
-  }, [mixer, root, loaded, motions, obj, frame, fps, invalidate, rigging, restClip, lookTargets, headH]);
+  }, [mixer, root, loaded, motions, obj, frame, fps, invalidate, rigging, restClip, lookTargets, headH, still, filePose]);
 }
 
 /** Wings, tails…: the user's extra bone chains flap / sway / swing on top of the animation. */
@@ -150,33 +179,17 @@ function useBoneChains(root: Object3D, loaded: LoadedModel, obj: ModelObject, as
   useEffect(() => {
     const rigs = loaded.chains;
     if (!rigs.length) return;
+    const names = rigs.flatMap((r) => r.bones);
     if (restPose) {
       for (const rig of rigs) rig.bones.forEach((n, i) => root.getObjectByName(n)?.quaternion.copy(rig.rest[i]));
+      applyBoneKeys(root, names, undefined, frame);
     } else {
       driveChains(root, rigs, asset.boneChains, obj, frame, fps, frameEnd, asset.forwardYaw ?? 0);
+      // ✋ Turns posed by hand on the timeline, on top.
+      applyBoneKeys(root, names, obj.boneKeys, frame);
     }
     invalidate();
   }, [root, loaded, obj, asset.boneChains, asset.forwardYaw, frame, fps, frameEnd, restPose, invalidate]);
-}
-
-/** While a bone chain is drawn on this model: its joints and the lines between them. */
-function ChainMarkers({ size }: { size: number }) {
-  const draft = useChainStore((s) => s.draft);
-  if (!draft) return null;
-  const r = size * 0.012;
-  return (
-    <group userData={{ editorOnly: true }}>
-      {draft.points.length > 1 && (
-        <Line points={draft.points} color="#f5d76e" lineWidth={3} depthTest={false} renderOrder={998} />
-      )}
-      {draft.points.map((p, i) => (
-        <mesh key={i} position={p} renderOrder={999} raycast={() => null}>
-          <sphereGeometry args={[i === 0 ? r * 1.4 : r, 14, 10]} />
-          <meshBasicMaterial color={i === 0 ? "#2c8a57" : "#f5d76e"} depthTest={false} transparent />
-        </mesh>
-      ))}
-    </group>
-  );
 }
 
 /** Cars and bikes: spin and steer the wheels from how the object moves. */
@@ -249,9 +262,10 @@ function ModelContent({ asset, obj, selected }: { asset: ModelAsset; obj: ModelO
   }, [root, obj.castShadow, obj.receiveShadow]);
 
   const rigging = useRigStore((s) => s.objectId === obj.id);
-  const drawingChain = useChainStore((s) => s.objectId === obj.id);
-  // Bone setup and drawing a bone chain both show the model in its rest pose.
-  const restPose = rigging || drawingChain;
+  const boneMode = useChainStore((s) => (s.objectId === obj.id ? s.mode : null));
+  const drawingChain = boneMode === "draw";
+  // Bone setup, drawing bones and moving their joints show the model in its rest pose.
+  const restPose = rigging || drawingChain || boneMode === "edit";
   // Head height in the object's space (for looking from the eyes, and for others looking at this face).
   const headH = loaded.look ? loaded.look.headY * asset.baseScale + (asset.groundOffset ?? 0) : 1.5;
   useEffect(() => {
@@ -259,7 +273,13 @@ function ModelContent({ asset, obj, selected }: { asset: ModelAsset; obj: ModelO
     return () => setHeadHeight(obj.id, null);
   }, [obj.id, loaded.look, headH]);
   const lookTargets = useLookTargets(obj);
-  useStripAnimation(root, loaded, obj, restPose, asset.restClip, lookTargets, headH);
+  // Auto-rig joints sit in the bind pose; hand-placed bones in the file's own pose.
+  useStripAnimation(root, loaded, obj, rigging, asset.restClip, lookTargets, headH, restPose && !rigging);
+  // The body's bones, for the Pose panel (auto-rigged models get them a little later).
+  useEffect(() => {
+    publishBodyJoints(obj.id, bodyJoints(root));
+    return () => publishBodyJoints(obj.id, null);
+  }, [root, obj.id, asset.autoRig, rigging]);
   useBoneChains(root, loaded, obj, asset, restPose);
   useWheels(root, obj, asset);
   useCloth(root, obj);
@@ -270,7 +290,8 @@ function ModelContent({ asset, obj, selected }: { asset: ModelAsset; obj: ModelO
   const onChainClick = (e: ThreeEvent<MouseEvent>) => {
     if (!drawingChain || e.delta > 3) return;
     e.stopPropagation();
-    const p = root.worldToLocal(e.point.clone());
+    const hit = useChainStore.getState().inside ? insidePoint(e, root) : e.point.clone();
+    const p = root.worldToLocal(hit);
     useChainStore.getState().addPoint([p.x, p.y, p.z]);
   };
 
@@ -292,7 +313,7 @@ function ModelContent({ asset, obj, selected }: { asset: ModelAsset; obj: ModelO
         <primitive object={root} />
         {rigging && <RigMarkers />}
         {/* In the model file's own space, where the chain joints are stored. */}
-        {drawingChain && createPortal(<ChainMarkers size={ownSize} />, root)}
+        {(selected || boneMode) && !rigging && <BoneOverlay obj={obj} space={root} size={ownSize} />}
       </group>
       {selected && !rigging && (
         <mesh position={bounds.center} userData={{ editorOnly: true }} raycast={() => null}>
@@ -311,8 +332,12 @@ export const SceneModel = memo(function SceneModel({ obj }: { obj: ModelObject }
   const asset = useAssetStore((s) => s.models[obj.modelId]);
   const [group, setGroup] = useState<Group | null>(null);
   const rigging = useRigStore((s) => s.objectId === obj.id);
+  // Placing, moving or turning bones: the object's own move gizmo steps aside.
+  const boneEditing = useChainStore((s) => s.objectId === obj.id && !!s.mode);
 
-  const onClick = useSelectOnClick(obj.id, obj.visible);
+  const select = useSelectOnClick(obj.id, obj.visible);
+  // In bone edit / pose mode a click near a joint picks it instead of selecting.
+  const onClick = (e: ThreeEvent<MouseEvent>) => (tryPickBone(obj.id, e) ? undefined : select(e));
   useEffect(() => (group ? registerObject3D(obj.id, group) : undefined), [group, obj.id]);
 
   return (
@@ -337,7 +362,7 @@ export const SceneModel = memo(function SceneModel({ obj }: { obj: ModelObject }
         ) : null}
       </group>
       {obj.effect && group && <CharacterEffect kind={obj.effect} target={group} />}
-      {active && !rigging && obj.visible && group && <TransformGizmo id={obj.id} object={group} />}
+      {active && !rigging && !boneEditing && obj.visible && group && <TransformGizmo id={obj.id} object={group} />}
     </>
   );
 });

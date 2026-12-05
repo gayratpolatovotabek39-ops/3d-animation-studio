@@ -11,7 +11,7 @@ import { useSelectionStore } from "@/store/selectionStore";
 import type { Vec3 } from "@/types/scene";
 
 /** The canvas's own state, also when called from inside a portal. */
-function rootState(s: RootState): RootState {
+export function rootState(s: RootState): RootState {
   while (s.previousRoot) s = s.previousRoot.getState();
   return s;
 }

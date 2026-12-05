@@ -12,6 +12,7 @@ import {
   selectAll,
 } from "@/lib/editorActions";
 import { initHistory, redo, undo } from "@/lib/history";
+import { toggleMode } from "@/lib/modes";
 import { copyTimeline, cutTimeline, deleteTimeline, hasTimelineClipboard, pasteTimeline, timelineHasFocus } from "@/lib/timelineEdit";
 import { useTimelineStore } from "@/store/timelineStore";
 import { useEditorStore } from "@/store/editorStore";
@@ -84,6 +85,7 @@ function cutAny() {
  *   Ctrl+Z             → undo;  Ctrl+Shift+Z or Ctrl+Y → redo
  *   Esc                → deselect
  *   Ctrl+A             → select all (Q + left-drag in the viewport = box select)
+ *   Tab                → Edit Mode (shapes) / Pose Mode (characters) and back
  */
 export function useEditorShortcuts() {
   useEffect(() => {
@@ -144,6 +146,11 @@ export function useEditorShortcuts() {
       if (e.ctrlKey || e.metaKey || e.altKey) return; // Ctrl+S etc. are handled elsewhere
 
       if (sel.isTransforming) return;
+
+      if (code === "Tab" && !e.shiftKey) {
+        if (toggleMode()) e.preventDefault();
+        return;
+      }
 
       switch (code) {
         case "KeyG":

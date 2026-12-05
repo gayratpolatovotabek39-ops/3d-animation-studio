@@ -25,6 +25,15 @@ import { CharacterEffect } from "./CharacterEffect";
 import { SceneCamera } from "./SceneCamera";
 import { SceneModel } from "./SceneModel";
 import { TransformGizmo } from "./TransformGizmo";
+import { BoneOverlay } from "@/components/rig/BoneOverlay";
+import { chainsKey } from "@/lib/animation/boneChains";
+import { applyBoneKeys } from "@/lib/animation/boneKeys";
+import { insidePoint, tryPickBone } from "@/lib/animation/bonePick";
+import { buildMeshRig, poseMeshRig } from "@/lib/animation/meshBones";
+import { useChainStore } from "@/store/chainStore";
+import { buildEditGeometry } from "@/lib/modeling/editMesh";
+import { useInEditMode } from "@/store/meshEditStore";
+import { MeshEditOverlay } from "./MeshEditOverlay";
 
 const SELECTION_COLOR = "#f29d49";
 const SHADOW_MAP_SIZE: [number, number] = [2048, 2048];
@@ -63,7 +72,16 @@ const PLANT_KIND: Partial<Record<string, "tree" | "grass">> = {
   flowers: "grass",
 };
 
-function ObjectMaterial({ material: m, vertexColors = false }: { material: MaterialProps; vertexColors?: boolean }) {
+function ObjectMaterial({
+  material: m,
+  vertexColors = false,
+  editing = false,
+}: {
+  material: MaterialProps;
+  vertexColors?: boolean;
+  /** Edit Mode: pushed back a little so the wire and points drawn on it stay visible. */
+  editing?: boolean;
+}) {
   const map = useMaterialTexture(m.map);
   // Detail maps share the color map's tiling.
   const repeat = m.map?.repeat ?? [1, 1];
@@ -91,8 +109,18 @@ function ObjectMaterial({ material: m, vertexColors = false }: { material: Mater
       map={map}
       normalMap={normalMap}
       roughnessMap={roughnessMap}
+      polygonOffset={editing}
+      polygonOffsetFactor={editing ? 1 : 0}
+      polygonOffsetUnits={editing ? 1 : 0}
     />
   );
+}
+
+/** ✏️ The Edit Mode mesh as a geometry (null = the plain shape). */
+function useEditGeometry(obj: MeshObject) {
+  const geometry = useMemo(() => (obj.editMesh ? buildEditGeometry(obj.editMesh) : null), [obj.editMesh]);
+  useEffect(() => () => geometry?.dispose(), [geometry]);
+  return geometry;
 }
 
 const NO_CUTTERS: never[] = [];
@@ -114,7 +142,7 @@ function useCutGeometry(obj: MeshObject) {
   const geometry = useMemo(
     () => (cuts?.length ? buildCutGeometry(obj, cutters) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- obj's other fields don't affect the shape
-    [obj.geometry, cuts, cutters, position, rotation, scale],
+    [obj.geometry, obj.editMesh, cuts, cutters, position, rotation, scale],
   );
   useEffect(() => () => geometry?.dispose(), [geometry]);
   return geometry;
@@ -136,6 +164,48 @@ function useDeformGeometry(obj: MeshObject, cutGeometry: BufferGeometry | null) 
   return geometry;
 }
 
+/**
+ * 🦴 Hand-placed bones on a basic shape: the bones hang under the mesh and
+ * the shape is bent by them (on the CPU) whenever the pose changes. Returns
+ * the posed shape, or null when the shape has no bones.
+ */
+function useMeshBones(obj: MeshObject, mesh: Mesh | null, shape: BufferGeometry | null) {
+  const chains = obj.boneChains;
+  const key = chainsKey(chains);
+  const mode = useChainStore((s) => (s.objectId === obj.id ? s.mode : null));
+  // While joints are placed or moved, the shape shows its rest pose.
+  const rest = mode === "draw" || mode === "edit";
+  const base = shape ?? (isEnvAsset(obj.geometry) ? getEnvGeometry(obj.geometry) : shapeBaseGeometry(obj.geometry));
+  const rig = useMemo(
+    () => (key && base ? buildMeshRig(base, chains) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the key stands for the chains' shape
+    [key, base],
+  );
+  const posed = useMemo(() => (rig ? rig.rest.clone() : null), [rig]);
+  useEffect(
+    () => () => {
+      rig?.rest.dispose();
+      posed?.dispose();
+    },
+    [rig, posed],
+  );
+  useEffect(() => {
+    if (!mesh || !rig) return;
+    mesh.add(rig.root);
+    return () => void mesh.remove(rig.root);
+  }, [mesh, rig]);
+  const frame = useEditorStore((s) => s.currentFrame);
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    if (!rig || !posed) return;
+    for (const b of rig.bones) b.quaternion.identity();
+    applyBoneKeys(rig.root, rig.names, rest ? undefined : obj.boneKeys, frame);
+    poseMeshRig(rig, posed);
+    invalidate();
+  }, [rig, posed, obj.boneKeys, frame, rest, invalidate]);
+  return posed;
+}
+
 // Memoized: an object only re-renders when its own data or selection state changes.
 const SceneMesh = memo(function SceneMesh({ obj }: { obj: MeshObject }) {
   // Boolean selector → only the previously/newly selected objects re-render.
@@ -144,8 +214,20 @@ const SceneMesh = memo(function SceneMesh({ obj }: { obj: MeshObject }) {
   const [mesh, setMesh] = useState<Mesh | null>(null);
   const select = useSelectOnClick(obj.id, obj.visible);
   const picking = useEditorStore((s) => s.facePickFor === obj.id);
+  const editing = useInEditMode(obj.id);
+  const boneMode = useChainStore((s) => (s.objectId === obj.id ? s.mode : null));
   // Face editing: a click picks the face under the cursor instead of selecting.
   const onClick = (e: ThreeEvent<MouseEvent>) => {
+    // Edit Mode picks vertices / edges / faces itself (MeshEditOverlay).
+    if (editing) return e.stopPropagation();
+    // Drawing bones: each click adds a joint (inside the shape).
+    if (boneMode === "draw" && mesh && e.delta <= 3) {
+      e.stopPropagation();
+      const hit = useChainStore.getState().inside ? insidePoint(e, mesh) : e.point.clone();
+      const p = mesh.worldToLocal(hit);
+      return useChainStore.getState().addPoint([p.x, p.y, p.z]);
+    }
+    if (tryPickBone(obj.id, e)) return;
     if (!picking || !e.face || !mesh || e.delta > 2) return select(e);
     e.stopPropagation();
     const point = mesh.worldToLocal(e.point.clone());
@@ -153,9 +235,18 @@ const SceneMesh = memo(function SceneMesh({ obj }: { obj: MeshObject }) {
     addPickedFace(obj.id, [n.x, n.y, n.z], [point.x, point.y, point.z]);
     useEditorStore.getState().setFacePickFor(null);
   };
-  const cutGeometry = useCutGeometry(obj);
+  const editGeometry = useEditGeometry(obj);
+  const cutGeometry = useCutGeometry(obj) ?? editGeometry;
   const deformed = useDeformGeometry(obj, cutGeometry);
-  const shapeGeometry = deformed ?? cutGeometry;
+  const posed = useMeshBones(obj, mesh, deformed ?? cutGeometry);
+  const shapeGeometry = posed ?? deformed ?? cutGeometry;
+  // Marker size for the bones: the shape's size in its own units.
+  const boneSize = useMemo(() => {
+    const g = shapeGeometry ?? (isEnvAsset(obj.geometry) ? getEnvGeometry(obj.geometry) : shapeBaseGeometry(obj.geometry));
+    if (!g) return 1;
+    if (!g.boundingSphere) g.computeBoundingSphere();
+    return (g.boundingSphere?.radius ?? 0.5) * 2;
+  }, [shapeGeometry, obj.geometry]);
   const sculpt = useSculptHandlers(obj.id, mesh);
   // A cutter is a tool: drawn as a see-through wireframe, hidden in renders.
   const isCutter = useSceneStore((s) => cutterIds(s.objects).has(obj.id));
@@ -188,14 +279,16 @@ const SceneMesh = memo(function SceneMesh({ obj }: { obj: MeshObject }) {
         {isCutter ? (
           <meshBasicMaterial color="#7fd1ff" wireframe transparent opacity={0.45} depthWrite={false} toneMapped={false} />
         ) : (
-          <ObjectMaterial material={obj.material} vertexColors={isEnvAsset(obj.geometry)} />
+          <ObjectMaterial material={obj.material} vertexColors={isEnvAsset(obj.geometry)} editing={editing} />
         )}
-        {selected && <SelectionOutline />}
+        {selected && !editing && <SelectionOutline />}
         {sculpt.cursor}
       </mesh>
+      {mesh && (selected || boneMode) && !editing && <BoneOverlay obj={obj} space={mesh} size={boneSize} />}
+      {mesh && editing && obj.editMesh && <MeshEditOverlay obj={obj} mesh={mesh} />}
       {obj.effect && mesh && <CharacterEffect kind={obj.effect} target={mesh} />}
       {/* The sculpt brush owns the left mouse button: no gizmo to grab by mistake. */}
-      {active && obj.visible && mesh && !sculpt.active && <TransformGizmo id={obj.id} object={mesh} />}
+      {active && obj.visible && mesh && !sculpt.active && !boneMode && !editing && <TransformGizmo id={obj.id} object={mesh} />}
     </>
   );
 });

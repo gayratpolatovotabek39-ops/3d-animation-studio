@@ -206,6 +206,28 @@ interface BaseObject {
   solid?: boolean;
   /** Outliner folder it sits in (id from WorldSettings.folders); absent/null = top level. */
   folder?: string | null;
+  /**
+   * 🦴 Bones placed by hand on a basic shape (models keep theirs in the
+   * model asset, shared by every copy). Joints in the shape's own space.
+   */
+  boneChains?: BoneChain[];
+  /** Bone poses on the timeline: bone name → its turns, sorted by frame. */
+  boneKeys?: Record<string, BoneKey[]>;
+  /** Bone animations saved under a name, to load again later. */
+  boneAnims?: SavedBoneAnim[];
+}
+
+/** A bone's turn at a frame, on top of its rest pose (radians, XYZ, in the bone's own space). */
+export interface BoneKey {
+  frame: number;
+  rotation: Vec3;
+}
+
+/** A named copy of an object's bone keys. */
+export interface SavedBoneAnim {
+  id: string;
+  name: string;
+  keys: Record<string, BoneKey[]>;
 }
 
 export type Easing = "linear" | "ease" | "constant";
@@ -269,6 +291,24 @@ export interface MeshObject extends BaseObject {
   cuts?: ShapeCut[];
   /** Shape deform (taper, tilt, twist, bend, inflate, bumpy surface, sculpt dabs), after the cuts. */
   deform?: ShapeDeform | null;
+  /**
+   * ✏️ Edit Mode mesh (Blender: the object's mesh data): once the shape is
+   * edited vertex by vertex, this replaces the plain shape. Cuts, deform and
+   * bones still work on top of it.
+   */
+  editMesh?: EditMesh | null;
+}
+
+/**
+ * A polygon mesh for Edit Mode, in the shape's own space: vertex positions
+ * (x, y, z after each other) and faces (vertex indices, counter-clockwise seen
+ * from outside; quads where possible so loop cuts work).
+ */
+export interface EditMesh {
+  v: number[];
+  f: number[][];
+  /** auto = smooth below 30° (Blender: Shade Auto Smooth), flat, or smooth everywhere. */
+  shade?: "auto" | "flat" | "smooth";
 }
 
 /**
@@ -384,8 +424,9 @@ export interface ModelAsset {
  * - wing: flaps up and down
  * - tail: sways from side to side
  * - free: only swings with the character's movement (hair, antenna, ears)
+ * - manual: moves only as posed by hand on the timeline (bone keys)
  */
-export type ChainKind = "wing" | "tail" | "free";
+export type ChainKind = "wing" | "tail" | "free" | "manual";
 
 /** A chain of bones drawn on a model (Blender: extrude bones), skinned to nearby vertices. */
 export interface BoneChain {
@@ -406,6 +447,8 @@ export interface BoneChain {
   inertia: number;
   /** Stronger, faster movement while the character moves; calm when it stands. */
   matchMotion: boolean;
+  /** Still being placed (saved after every joint, built into bones once finished). */
+  editing?: boolean;
 }
 
 /**

@@ -31,6 +31,12 @@ interface EditorState {
   /** "points": click to place points; "freehand": hold and draw a stroke. */
   pathTool: "points" | "freehand";
   setDrawingPathFor: (id: string | null, tool?: "points" | "freehand") => void;
+  /**
+   * Axis lock while placing / dragging path points (Blender: G then X / Y / Z):
+   * new points only move along it from the selected point. null = free on the ground.
+   */
+  pathAxis: "x" | "y" | "z" | null;
+  setPathAxis: (axis: "x" | "y" | "z" | null) => void;
   /** Face editing: the next click on this shape picks the face to pull / push. */
   facePickFor: string | null;
   setFacePickFor: (id: string | null) => void;
@@ -68,7 +74,9 @@ export const useEditorStore = create<EditorState>()((set) => ({
       return { frameStart, frameEnd, currentFrame: Math.min(frameEnd, Math.max(frameStart, s.currentFrame)) };
     }),
   pathTool: "points",
-  setDrawingPathFor: (drawingPathFor, pathTool = "points") => set({ drawingPathFor, pathTool }),
+  setDrawingPathFor: (drawingPathFor, pathTool = "points") => set({ drawingPathFor, pathTool, pathAxis: null }),
+  pathAxis: null,
+  setPathAxis: (pathAxis) => set({ pathAxis }),
   facePickFor: null,
   setFacePickFor: (facePickFor) => set({ facePickFor }),
   togglePanel: (panel) =>

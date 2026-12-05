@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { Box, Circle, Film, Globe, Lightbulb, SlidersHorizontal, Video, type LucideIcon } from "lucide-react";
 import { CameraTab } from "./CameraTab";
 import { AnimationTab } from "./AnimationTab";
+import { BoneSection } from "@/components/rig/BoneSection";
 import { Panel } from "@/components/ui/Panel";
 import { useSelectedObject } from "@/hooks/useSelectedObject";
 import type { SceneObject } from "@/types/scene";
@@ -41,6 +42,18 @@ function getTabs(obj: SceneObject | undefined): TabDef[] {
         icon: Circle,
         className: "text-[#e5636f]",
         render: () => <MaterialTab key={obj.id} obj={obj} />,
+      });
+      tabs.push({
+        id: "animation",
+        label: "Animation",
+        icon: Film,
+        className: "text-[#7fd1ff]",
+        // 🦴 Bones on basic shapes too, posed on the timeline.
+        render: () => (
+          <div key={obj.id} className="flex flex-col gap-2 p-2">
+            <BoneSection obj={obj} />
+          </div>
+        ),
       });
     } else if (obj.type === "camera") {
       tabs.push({
