@@ -36,6 +36,8 @@ const PRIMITIVE_DEFAULTS: Record<PrimitiveType, { name: string; position: Vec3; 
   // Torus lies flat on the ground.
   torus: { name: "Torus", position: [0, 0.15, 0], rotation: [-Math.PI / 2, 0, 0] },
   plane: { name: "Plane", position: [0, 0, 0], rotation: [-Math.PI / 2, 0, 0] },
+  // A walkable slope: 2 m wide, 1 m high, 4 m long.
+  ramp: { name: "Ramp", position: [0, 0.5, 0], rotation: [0, 0, 0] },
   // Environment assets have their origin on the ground.
   pine: { name: "Pine Tree", position: [0, 0, 0], rotation: [0, 0, 0] },
   oak: { name: "Oak Tree", position: [0, 0, 0], rotation: [0, 0, 0] },
@@ -100,11 +102,13 @@ export function addPrimitive(geometry: PrimitiveType) {
     position: [...d.position],
     // Environment assets get a random heading so repeated adds look varied.
     rotation: isEnvAsset(geometry) ? [0, Math.random() * Math.PI * 2, 0] : [...d.rotation],
-    scale: [1, 1, 1],
+    // A ramp starts as a walkable slope (solid: characters on paths climb it).
+    scale: geometry === "ramp" ? [2, 1, 4] : [1, 1, 1],
     material: isEnvAsset(geometry) ? envMaterial() : createDefaultMaterial(),
     visible: true,
     castShadow: true,
     receiveShadow: true,
+    ...(geometry === "ramp" ? { solid: true } : {}),
   };
   useSceneStore.getState().addObject(obj);
   useSelectionStore.getState().select(obj.id);
@@ -302,14 +306,42 @@ export function deleteSelected() {
 let clipboard: SceneObject[] = [];
 let pasteCount = 0;
 
+/**
+ * The selected objects plus what belongs to them: things attached to them (a
+ * sword in a character's hand goes along) and the cutter shapes their own
+ * carve steps made.
+ */
+function withDependents(ids: string[]): string[] {
+  const { objects, order } = useSceneStore.getState();
+  const set = new Set(ids);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const id of order) {
+      const o = objects[id];
+      if (!o || set.has(id)) continue;
+      const hangsOnCopied = !!o.attach && set.has(o.attach.parentId);
+      const ownCutter = [...set].some((sid) => {
+        const s = objects[sid];
+        return s?.type === "mesh" && s.cuts?.some((c) => c.kind === "boolean" && c.own && c.targetId === id);
+      });
+      if (hangsOnCopied || ownCutter) {
+        set.add(id);
+        grew = true;
+      }
+    }
+  }
+  // Keep the outliner order (parents before the things that hang on them).
+  return order.filter((id) => set.has(id));
+}
+
 /** Ctrl+C: copy the selected objects. Returns how many were copied. */
 export function copySelected(): number {
   const { objects } = useSceneStore.getState();
   const ids = selectedObjectIds();
   if (!ids.length) return 0;
-  clipboard = ids.map((id) => structuredClone(objects[id]));
+  clipboard = withDependents(ids).map((id) => structuredClone(objects[id]));
   pasteCount = 0;
-  return clipboard.length;
+  return ids.length;
 }
 
 export const hasClipboard = () => clipboard.length > 0;
@@ -328,17 +360,28 @@ export function pasteClipboard() {
   const shift = pasteCount;
   const idMap = new Map(items.map((o) => [o.id, newId()]));
   const scene = useSceneStore.getState();
+  const moveX = (p: Vec3): Vec3 => [p[0] + shift, p[1], p[2]];
   for (const source of items) {
     const copy = structuredClone(source);
     copy.id = idMap.get(source.id)!;
     copy.name = uniqueName(source.name);
-    copy.position = [source.position[0] + shift, source.position[1], source.position[2]];
-    // Keyframes and paths move along with the copy.
-    copy.keyframes = copy.keyframes?.map((k) => ({
-      ...k,
-      position: [k.position[0] + shift, k.position[1], k.position[2]],
-    }));
-    if (copy.path) copy.path = { ...copy.path, points: copy.path.points.map((p) => [p[0] + shift, p[1], p[2]] as Vec3) };
+    if (copy.attach) {
+      // Attached: its position is an offset in the hand, so it isn't shifted. A copied
+      // character's sword hangs on the copy; otherwise it stays on the same character.
+      copy.attach = { ...copy.attach, parentId: idMap.get(copy.attach.parentId) ?? copy.attach.parentId };
+      if (copy.attach.before) copy.attach.before = { ...copy.attach.before, position: moveX(copy.attach.before.position) };
+      if (copy.attach.dropped) copy.attach.dropped = { ...copy.attach.dropped, position: moveX(copy.attach.dropped.position) };
+    } else {
+      copy.position = moveX(source.position);
+      // Keyframes and paths move along with the copy.
+      copy.keyframes = copy.keyframes?.map((k) => ({ ...k, position: moveX(k.position) }));
+      if (copy.path) copy.path = { ...copy.path, points: copy.path.points.map(moveX) };
+    }
+    // Carve steps cut with the copied cutter, not the original's.
+    if (copy.type === "mesh" && copy.cuts)
+      copy.cuts = copy.cuts.map((c) =>
+        c.kind === "boolean" ? { ...c, id: `cut-${crypto.randomUUID().slice(0, 8)}`, targetId: idMap.get(c.targetId) ?? c.targetId } : c,
+      );
     // A copied camera aiming at an object that was copied too aims at that copy.
     if (copy.type === "camera") {
       copy.aims = copy.aims.map((a) => ({

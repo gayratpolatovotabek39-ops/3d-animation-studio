@@ -12,6 +12,7 @@ import {
 } from "three";
 import { ADDITION, Brush, Evaluator, INTERSECTION, SUBTRACTION, type CSGOperation } from "three-bvh-csg";
 import { extrudeFace } from "./faceEdit";
+import { createRampGeometry } from "./ramp";
 import type { BooleanOp, CutAxis, MeshObject, PrimitiveType, SceneObject, ShapeCut } from "@/types/scene";
 
 /**
@@ -22,7 +23,7 @@ import type { BooleanOp, CutAxis, MeshObject, PrimitiveType, SceneObject, ShapeC
  */
 
 /** Closed shapes CSG can work on (a plane has no inside; trees/grass aren't watertight). */
-export const CUTTABLE_TYPES = ["box", "sphere", "cylinder", "cone", "torus"] as const;
+export const CUTTABLE_TYPES = ["box", "sphere", "cylinder", "cone", "torus", "ramp"] as const;
 
 export function isCuttable(type: PrimitiveType): boolean {
   return (CUTTABLE_TYPES as readonly string[]).includes(type);
@@ -43,6 +44,8 @@ function basicGeometry(type: PrimitiveType): BufferGeometry | null {
       return new ConeGeometry(0.5, 1, 48);
     case "torus":
       return new TorusGeometry(0.4, 0.15, 24, 64);
+    case "ramp":
+      return createRampGeometry();
     default:
       return null;
   }

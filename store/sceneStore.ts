@@ -77,6 +77,8 @@ interface SceneState {
   setAttach: (id: string, attach: Attachment | null) => void;
   /** Frames the object is visible in (null = always). */
   setShow: (id: string, show: ShowRange | null) => void;
+  /** Solid surface that path walkers climb onto. */
+  setSolid: (id: string, solid: boolean) => void;
 
   updateWorld: (patch: Partial<WorldSettings>) => void;
 
@@ -202,6 +204,8 @@ export const useSceneStore = create<SceneState>()((set) => ({
   setAttach: (id, attach) => set((s) => patchObject(s, id, (obj) => ({ ...obj, attach }))),
 
   setShow: (id, show) => set((s) => patchObject(s, id, (obj) => ({ ...obj, show }))),
+
+  setSolid: (id, solid) => set((s) => patchObject(s, id, (obj) => ({ ...obj, solid }))),
 
   updateWorld: (patch) => set((s) => ({ world: { ...s.world, ...patch } })),
 }));

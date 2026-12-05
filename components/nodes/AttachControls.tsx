@@ -1,20 +1,24 @@
 "use client";
 
 import { useState } from "react";
-import { Clock, Move, MapPin, Play, RotateCcw, Unlink, X } from "lucide-react";
+import { Clock, Hand, HandGrab, Move, MapPin, Play, RotateCcw, Unlink, X } from "lucide-react";
 import { NumberField } from "@/components/ui/NumberField";
 import {
   attachTo,
   canLink,
+  clearHoldTimes,
   defaultShowRange,
   detach,
+  dropAt,
+  grabAt,
   makesLoop,
+  restingPose,
   setFollow,
   setShowRange,
 } from "@/lib/attach/attachActions";
 import { useSelectionStore } from "@/store/selectionStore";
 import type { Vec3 } from "@/types/scene";
-import { bodySpots, boneNames } from "@/lib/attach/registry";
+import { bodySpots, boneNames, worldTransform } from "@/lib/attach/registry";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
 import type { SceneObject } from "@/types/scene";
@@ -157,6 +161,111 @@ export function ParentPicker({ obj }: { obj: SceneObject }) {
       {obj.attach && (
         <button type="button" className={btn} title="Bog'lanishni uzish" onClick={() => detach(obj.id)}>
           <Unlink size={12} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * ✋ / 🫳 Grab and drop on the timeline: the character takes the object into
+ * its hand at one frame and lets go at another (it then falls and lies on the
+ * ground). Before the grab the object lies where it was.
+ */
+export function HoldControls({ obj }: { obj: SceneObject }) {
+  const frame = useEditorStore((s) => s.currentFrame);
+  const order = useSceneStore((s) => s.order);
+  const objects = useSceneStore((s) => s.objects);
+  const [who, setWho] = useState("");
+  const [spot, setSpot] = useState("handR");
+  const attach = obj.attach;
+
+  if (!attach) {
+    // Characters (models with a hand bone) first.
+    const people = order.filter((id) => id !== obj.id && objects[id]?.type === "model" && !makesLoop(obj.id, id));
+    const parentId = who && people.includes(who) ? who : (people.find((id) => bodySpots(id).some((s) => s.id === "handR")) ?? people[0] ?? "");
+    const spots = parentId ? bodySpots(parentId) : [];
+    const bone = spots.find((s) => s.id === spot)?.bone ?? spots.find((s) => s.id.startsWith("hand"))?.bone ?? null;
+    return (
+      <div className="flex flex-col gap-1 rounded border border-ed-border/60 p-1.5">
+        <span className="text-[10px] font-medium text-ed-text">✋ Qo&apos;lga olish (kadrdan kadrgacha)</span>
+        <div className="flex gap-1">
+          <select aria-label="Kim ushlaydi" className={field} value={parentId} onChange={(e) => setWho(e.target.value)}>
+            {!people.length && <option value="">— personaj yo&apos;q —</option>}
+            {people.map((id) => (
+              <option key={id} value={id}>
+                {objects[id].name}
+              </option>
+            ))}
+          </select>
+          <select aria-label="Qaysi qo'l" className={field} value={spot} onChange={(e) => setSpot(e.target.value)}>
+            <option value="handR">O&apos;ng qo&apos;l</option>
+            <option value="handL">Chap qo&apos;l</option>
+            <option value="head">Bosh</option>
+            <option value="chest">Ko&apos;krak / orqa</option>
+          </select>
+        </div>
+        <button
+          type="button"
+          className={`${btn} w-full`}
+          disabled={!parentId}
+          title="Shu kadrgacha obyekt hozirgi joyida yotadi, shu kadrdan personaj qo'lida bo'ladi"
+          onClick={() => grabAt(obj.id, parentId, spots.find((s) => s.id === spot)?.bone ?? bone, frame)}
+        >
+          <Hand size={12} className="text-[#9be22d]" /> {frame}-kadrdan ushlasin
+        </button>
+      </div>
+    );
+  }
+
+  const fps = useEditorStore.getState().fps;
+  const t = (f: number) => `${f} (${(f / fps).toFixed(1)}s)`;
+  return (
+    <div className="flex flex-col gap-1 rounded border border-ed-border/60 p-1.5">
+      <span className="text-[10px] font-medium text-ed-text">✋ Ushlash va 🫳 tashlash vaqti</span>
+      <p className="text-[10px] leading-snug text-ed-muted">
+        Ushlaydi: {attach.from != null ? `${t(attach.from)}-kadrda` : "boshidan"} · Tashlaydi:{" "}
+        {attach.to != null ? `${t(attach.to)}-kadrda` : "hech qachon"}
+      </p>
+      <div className="flex gap-1">
+        <button
+          type="button"
+          className={`${btn} flex-1`}
+          title="Shu kadrgacha obyekt yerda (qo'l ostida) yotadi, shu kadrda personaj uni oladi"
+          onClick={() => {
+            const scene = useSceneStore.getState();
+            const a = scene.objects[obj.id]?.attach;
+            if (!a) return;
+            if (a.to != null && frame >= a.to) return;
+            const lying = a.before ?? (() => {
+              const w = worldTransform(obj.id);
+              if (!w) return null;
+              const r = restingPose(obj.id, { position: w.position, rotation: w.rotation, scale: w.scale });
+              return { position: [r.position[0], r.restY, r.position[2]] as Vec3, rotation: r.restRotation, scale: r.scale };
+            })();
+            scene.setAttach(obj.id, { ...a, from: frame, before: lying });
+          }}
+        >
+          <Hand size={12} className="text-[#9be22d]" /> {frame}-kadrda ushlasin
+        </button>
+        <button
+          type="button"
+          className={`${btn} flex-1`}
+          disabled={attach.from != null && frame <= attach.from}
+          title="Shu kadrda personaj obyektni qo'yib yuboradi: u tushib, yerda (yoki qattiq jism ustida) yotib qoladi"
+          onClick={() => dropAt(obj.id, frame)}
+        >
+          <HandGrab size={12} className="rotate-180 text-[#ff8a7a]" /> {frame}-kadrda tashlasin
+        </button>
+      </div>
+      {(attach.from != null || attach.to != null) && (
+        <button
+          type="button"
+          className={`${btn} w-full`}
+          title="Ushlash/tashlash vaqtini olib tashlash: butun vaqt qo'lda turadi"
+          onClick={() => clearHoldTimes(obj.id)}
+        >
+          <RotateCcw size={11} /> Doim qo&apos;lda tursin
         </button>
       )}
     </div>

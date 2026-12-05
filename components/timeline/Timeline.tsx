@@ -142,7 +142,8 @@ export function Timeline() {
         </div>
       }
     >
-      <div className="relative flex h-full flex-col px-3 pb-2">
+      {/* data-timeline: Ctrl+C / Ctrl+V / Delete work on the picked keys, strips and path while the timeline was clicked last */}
+      <div data-timeline className="relative flex h-full flex-col px-3 pb-2">
         {/* Ruler — click or drag to scrub */}
         <div
           ref={rulerRef}

@@ -12,6 +12,8 @@ import {
   selectAll,
 } from "@/lib/editorActions";
 import { initHistory, redo, undo } from "@/lib/history";
+import { copyTimeline, cutTimeline, deleteTimeline, hasTimelineClipboard, pasteTimeline, timelineHasFocus } from "@/lib/timelineEdit";
+import { useTimelineStore } from "@/store/timelineStore";
 import { useEditorStore } from "@/store/editorStore";
 import { useSelectionStore } from "@/store/selectionStore";
 
@@ -24,8 +26,53 @@ function isTypingTarget(target: EventTarget | null) {
   return target instanceof HTMLInputElement && !NON_TEXT_INPUTS.has(target.type);
 }
 
-/** True when the user has text highlighted on the page (let the browser copy it). */
-const hasTextSelection = () => (window.getSelection()?.toString().length ?? 0) > 0;
+/** Where the last mouse press happened (the viewport, the timeline, a panel…). */
+let lastDown: Element | null = null;
+/** The last press was in the 3D viewport, the timeline or the outliner: Ctrl+C / V are for the scene. */
+const editorArea = () => !!lastDown?.closest("canvas, [data-timeline], [data-outliner]");
+
+/**
+ * True when the user has text highlighted on the page (let the browser copy it).
+ * Text left highlighted by a stray double-click doesn't count once the viewport
+ * or the timeline was clicked again.
+ */
+const hasTextSelection = () => {
+  const sel = window.getSelection();
+  if (!sel || !sel.toString().length) return false;
+  if (editorArea()) {
+    sel.removeAllRanges();
+    return false;
+  }
+  return true;
+};
+
+/** What Ctrl+C took last, so Ctrl+V pastes that (objects or timeline items). */
+let lastCopy: "objects" | "timeline" = "objects";
+
+function copyAny(): number {
+  if (timelineHasFocus()) {
+    const n = copyTimeline();
+    if (n) lastCopy = "timeline";
+    return n;
+  }
+  const n = copySelected();
+  if (n) lastCopy = "objects";
+  return n;
+}
+
+function pasteAny() {
+  if (lastCopy === "timeline" && hasTimelineClipboard()) pasteTimeline();
+  else pasteClipboard();
+}
+
+function cutAny() {
+  if (timelineHasFocus()) {
+    if (cutTimeline()) lastCopy = "timeline";
+    return;
+  }
+  lastCopy = "objects";
+  cutSelected();
+}
 
 /**
  * Blender-style global shortcuts. Uses KeyboardEvent.code so they work on
@@ -33,7 +80,7 @@ const hasTextSelection = () => (window.getSelection()?.toString().length ?? 0) >
  *   G / R / S          → move / rotate / scale tool
  *   X / Delete         → delete selected
  *   Shift+D            → duplicate selected
- *   Ctrl+C / V / X     → copy / paste / cut objects
+ *   Ctrl+C / V / X     → copy / paste / cut objects (or the keys / strips / path picked on the timeline)
  *   Ctrl+Z             → undo;  Ctrl+Shift+Z or Ctrl+Y → redo
  *   Esc                → deselect
  *   Ctrl+A             → select all (Q + left-drag in the viewport = box select)
@@ -43,26 +90,28 @@ export function useEditorShortcuts() {
     initHistory();
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return;
+      // Some keyboards and tools send no physical key code: fall back to the letter itself.
+      const code = e.code || (e.key.length === 1 && /[a-z]/i.test(e.key) ? `Key${e.key.toUpperCase()}` : e.key);
       const sel = useSelectionStore.getState();
       const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
 
       // Undo / redo may auto-repeat when held, like in Blender.
-      if (ctrl && (e.code === "KeyZ" || e.code === "KeyY")) {
+      if (ctrl && (code === "KeyZ" || code === "KeyY")) {
         e.preventDefault();
         if (sel.isTransforming) return; // finish the drag first
-        if (e.code === "KeyY" || e.shiftKey) redo();
+        if (code === "KeyY" || e.shiftKey) redo();
         else undo();
         return;
       }
       // Animation keys (arrows may auto-repeat to scrub).
       if (!e.ctrlKey && !e.metaKey) {
         const ed = useEditorStore.getState();
-        if (e.code === "ArrowLeft" || e.code === "ArrowRight") {
+        if (code === "ArrowLeft" || code === "ArrowRight") {
           e.preventDefault();
-          ed.setFrame(ed.currentFrame + (e.code === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 10 : 1));
+          ed.setFrame(ed.currentFrame + (code === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 10 : 1));
           return;
         }
-        if (e.code === "KeyI" && !e.repeat) {
+        if (code === "KeyI" && !e.repeat) {
           e.preventDefault();
           if (e.altKey) deleteKeyframe();
           else insertKeyframeSelected();
@@ -71,24 +120,24 @@ export function useEditorShortcuts() {
       }
       if (e.repeat) return;
       if (ctrl && !e.shiftKey) {
-        switch (e.code) {
+        switch (code) {
           case "KeyA":
             e.preventDefault(); // not the browser's "select all text"
             selectAll();
             return;
           case "KeyC":
             if (hasTextSelection()) return;
-            if (copySelected()) e.preventDefault();
+            if (copyAny()) e.preventDefault();
             return;
           case "KeyX":
             if (hasTextSelection() || sel.isTransforming) return;
             e.preventDefault();
-            cutSelected();
+            cutAny();
             return;
           case "KeyV":
             if (sel.isTransforming) return;
             e.preventDefault();
-            pasteClipboard();
+            pasteAny();
             return;
         }
       }
@@ -96,7 +145,7 @@ export function useEditorShortcuts() {
 
       if (sel.isTransforming) return;
 
-      switch (e.code) {
+      switch (code) {
         case "KeyG":
           sel.setTransformMode("translate");
           break;
@@ -108,14 +157,16 @@ export function useEditorShortcuts() {
           break;
         case "KeyX":
         case "Delete":
-          deleteSelected();
+          // Picked keys / strips / path on the timeline go first.
+          if (!(timelineHasFocus() && deleteTimeline())) deleteSelected();
           break;
         case "KeyD":
           if (!e.shiftKey) return;
           duplicateSelected();
           break;
         case "Escape":
-          sel.select(null);
+          if (timelineHasFocus()) useTimelineStore.getState().clear();
+          else sel.select(null);
           break;
         case "Numpad0": {
           // Look through the render camera (like Blender).
@@ -142,19 +193,26 @@ export function useEditorShortcuts() {
       if (isTypingTarget(e.target) || hasTextSelection()) return;
       if (useSelectionStore.getState().isTransforming) return;
       if (e.type === "copy") {
-        if (copySelected()) e.preventDefault();
+        if (copyAny()) e.preventDefault();
         return;
       }
       e.preventDefault();
-      if (e.type === "cut") cutSelected();
-      else pasteClipboard();
+      if (e.type === "cut") cutAny();
+      else pasteAny();
     };
 
+    // Remember where the mouse was pressed; a press outside the timeline gives the keys back to the scene.
+    const onDown = (e: PointerEvent) => {
+      lastDown = e.target instanceof Element ? e.target : null;
+      if (!lastDown?.closest("[data-timeline]")) useTimelineStore.getState().setActive(false);
+    };
+    window.addEventListener("pointerdown", onDown, true);
     window.addEventListener("keydown", onKeyDown);
     document.addEventListener("copy", onClipboard);
     document.addEventListener("cut", onClipboard);
     document.addEventListener("paste", onClipboard);
     return () => {
+      window.removeEventListener("pointerdown", onDown, true);
       window.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("copy", onClipboard);
       document.removeEventListener("cut", onClipboard);

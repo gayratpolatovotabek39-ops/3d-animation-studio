@@ -11,6 +11,7 @@ import { addPickedFace } from "@/lib/modeling/cutActions";
 import { useEditorStore } from "@/store/editorStore";
 import { AttachmentDriver, ObjectSlot } from "./Attachments";
 import { getEnvGeometry, isEnvAsset } from "@/lib/assets/environment";
+import { getRampGeometry } from "@/lib/modeling/ramp";
 import { sampleLightEffect } from "@/lib/lights";
 import { registerEffectTicker, renderState } from "@/lib/render/renderClock";
 import type { LightObject, LightProps, MaterialProps, MeshObject, PrimitiveType } from "@/types/scene";
@@ -46,6 +47,8 @@ function Geometry({ type }: { type: PrimitiveType }) {
       return <torusGeometry args={[0.4, 0.15, 24, 64]} />;
     case "plane":
       return <planeGeometry args={[1, 1]} />;
+    case "ramp":
+      return <primitive object={getRampGeometry()} attach="geometry" dispose={null} />;
   }
 }
 

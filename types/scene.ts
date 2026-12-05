@@ -2,7 +2,7 @@ import type { EnvAssetType } from "@/lib/assets/environment";
 
 export type Vec3 = [number, number, number];
 
-export type BasicPrimitive = "box" | "sphere" | "cylinder" | "cone" | "torus" | "plane";
+export type BasicPrimitive = "box" | "sphere" | "cylinder" | "cone" | "torus" | "plane" | "ramp";
 /** Basic shapes plus procedural environment assets (see lib/assets/environment.ts). */
 export type PrimitiveType = BasicPrimitive | EnvAssetType;
 
@@ -89,7 +89,18 @@ export interface Trajectory {
    * isn't their +Z side (the model then drives sideways or backwards).
    */
   headingOffset?: number;
+  /**
+   * Which way it goes along the path: "forward" start → end (default),
+   * "backward" end → start, "pingpong" there and back again.
+   */
+  direction?: PathDirection;
+  /** Walk backwards: faces the opposite way of travel (backing up, moonwalk). */
+  backwards?: boolean;
+  /** Climb onto solid objects under the path (ramps, boxes, stairs). Default on. */
+  followGround?: boolean;
 }
+
+export type PathDirection = "forward" | "backward" | "pingpong";
 
 /**
  * How an object takes part in the physics simulation (Chizma Sahna's cannon physics).
@@ -136,6 +147,31 @@ export interface Attachment {
    * direction (smoke rising straight up behind a running character).
    */
   follow?: "all" | "position";
+  /**
+   * Picked up at this frame (grab). Before it the object stays at `before`.
+   * Absent = held for the whole timeline.
+   */
+  from?: number | null;
+  /** Dropped at this frame: from here on it falls from the hand and lies on the ground. */
+  to?: number | null;
+  /** Where the object lies before it is picked up (world). */
+  before?: HoldPose | null;
+  /** Where it left the hand (world), and how it comes to rest. */
+  dropped?: DropPose | null;
+}
+
+/** A world transform captured for grab / drop. */
+export interface HoldPose {
+  position: Vec3;
+  rotation: Vec3;
+  scale: Vec3;
+}
+
+export interface DropPose extends HoldPose {
+  /** Height of the object's origin once it lies on the ground / a solid surface. */
+  restY: number;
+  /** Its rotation once it lies there (long side flat on the ground). */
+  restRotation: Vec3;
 }
 
 /** "When": the object is only shown between these frames (inclusive). */
@@ -163,6 +199,11 @@ interface BaseObject {
   attach?: Attachment | null;
   /** Only visible in this frame range (absent/null = always). */
   show?: ShowRange | null;
+  /**
+   * Solid surface: characters following a path walk on top of it (ramps,
+   * boxes, bridges) instead of through it. Static physics bodies count too.
+   */
+  solid?: boolean;
 }
 
 export type Easing = "linear" | "ease" | "constant";
@@ -273,6 +314,37 @@ export interface ModelAsset {
   restClip?: string;
   /** Wheeled vehicle: wheels spin with the distance driven and the front ones steer into turns. */
   vehicle?: "car" | "bike";
+  /** Extra bone chains drawn by the user (wings, tail, ears…), with their secondary motion. */
+  boneChains?: BoneChain[];
+}
+
+/**
+ * How an extra bone chain moves on its own:
+ * - wing: flaps up and down
+ * - tail: sways from side to side
+ * - free: only swings with the character's movement (hair, antenna, ears)
+ */
+export type ChainKind = "wing" | "tail" | "free";
+
+/** A chain of bones drawn on a model (Blender: extrude bones), skinned to nearby vertices. */
+export interface BoneChain {
+  id: string;
+  name: string;
+  /** Joints in the model file's own space (like autoRig); at least two. */
+  points: Vec3[];
+  /** Body bone it hangs on (wings → chest); null = the nearest bone. */
+  parent: string | null;
+  /** How far from the bones vertices follow them, in model units. */
+  radius: number;
+  kind: ChainKind;
+  /** Flap / sway size, degrees. */
+  amplitude: number;
+  /** Flaps per second. */
+  speed: number;
+  /** 0–2: how much it lags behind and swings when the character moves. */
+  inertia: number;
+  /** Stronger, faster movement while the character moves; calm when it stands. */
+  matchMotion: boolean;
 }
 
 /**

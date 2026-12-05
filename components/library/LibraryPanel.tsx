@@ -26,7 +26,6 @@ import { Panel } from "@/components/ui/Panel";
 import { LibrarySection } from "./LibrarySection";
 import { MotionsSection } from "./MotionsSection";
 import { PeopleSection } from "./PeopleSection";
-import { ScenarioSection } from "./ScenarioSection";
 import { PropsSection } from "./PropsSection";
 import { MonstersSection } from "./MonstersSection";
 import { EffectModelsSection } from "./EffectModelsSection";
@@ -99,6 +98,7 @@ const categories: LibraryCategory[] = [
       primitive("cone", "Cone"),
       primitive("torus", "Torus"),
       primitive("plane", "Plane"),
+      primitive("ramp", "Qiyalik"),
     ],
   },
   {
@@ -249,7 +249,6 @@ export function LibraryPanel() {
   return (
     <Panel title="Library" icon={Layers}>
       <div className="flex flex-col gap-3 p-2">
-        <ScenarioSection />
         <MyModels />
         <MotionsSection />
         <ModelAnimations />

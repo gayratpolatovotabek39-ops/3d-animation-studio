@@ -19,7 +19,7 @@ export function Outliner() {
   return (
     // h-full: the panel must fit its slot so the list scrolls instead of spilling under Properties.
     <Panel title="Outliner" icon={ListTree} className="h-full">
-      <ul className="py-1" role="listbox" aria-label="Scene objects">
+      <ul data-outliner className="py-1" role="listbox" aria-label="Scene objects">
         {order.map((id) => {
           const obj = objects[id];
           if (!obj) return null;

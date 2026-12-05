@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useTimelineStore, type TimelineItem } from "@/store/timelineStore";
 import { updateStrip } from "@/lib/editorActions";
 import { clipLabel } from "@/lib/animation/motions";
 import { useAssetStore } from "@/store/assetStore";
@@ -26,6 +27,8 @@ function Bar({
   className,
   title,
   onChange,
+  onPick,
+  selected = false,
   children,
 }: {
   start: number;
@@ -34,12 +37,16 @@ function Bar({
   className: string;
   title: string;
   onChange: (start: number, length: number) => void;
+  /** Pressed: pick it on the timeline (Shift / Ctrl adds to the picked items). */
+  onPick?: (add: boolean) => void;
+  selected?: boolean;
   children: ReactNode;
 }) {
   const drag = useRef<{ mode: DragMode; x: number; start: number; length: number; width: number } | null>(null);
 
   const begin = (e: ReactPointerEvent<HTMLDivElement>, mode: DragMode) => {
     e.stopPropagation();
+    onPick?.(e.shiftKey || e.ctrlKey || e.metaKey);
     const track = e.currentTarget.closest("[data-track]") as HTMLElement | null;
     drag.current = { mode, x: e.clientX, start, length, width: track?.clientWidth ?? 1 };
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -59,7 +66,9 @@ function Bar({
   return (
     <div
       title={title}
-      className={`absolute inset-y-0.5 flex cursor-grab items-center overflow-hidden rounded-sm border border-black/40 px-1 text-[9px] text-white active:cursor-grabbing ${className}`}
+      className={`absolute inset-y-0.5 flex cursor-grab items-center overflow-hidden rounded-sm border px-1 text-[9px] text-white active:cursor-grabbing ${className} ${
+        selected ? "border-white ring-1 ring-ed-orange" : "border-black/40"
+      }`}
       style={{ left: `${left}%`, width: `${width}%` }}
       onPointerDown={(e) => begin(e, "move")}
       onPointerMove={move}
@@ -95,9 +104,22 @@ export function TimelineTracks({ obj, range }: { obj: SceneObject; range: Range 
   const motions = useAssetStore((s) => s.motions);
   const keys = obj.keyframes ?? [];
   const pct = (f: number) => ((f - range.frameStart) / range.span) * 100;
+  const sel = useTimelineStore();
+  const mine = sel.objectId === obj.id;
+  const pick = (item: TimelineItem, add: boolean) => useTimelineStore.getState().pick(obj.id, item, add);
+  // Another object on the timeline: nothing of it is picked.
+  useEffect(() => {
+    if (useTimelineStore.getState().objectId !== obj.id) useTimelineStore.setState({ objectId: obj.id, keys: [], strips: [], path: false });
+  }, [obj.id]);
 
   return (
-    <div className="flex flex-col gap-1 py-1">
+    <div
+      className="flex flex-col gap-1 py-1"
+      // A press on empty track space drops the picked items (the timeline keeps the keyboard).
+      onPointerDown={(e) => {
+        if (!(e.target as HTMLElement).closest("button, [title]")) useTimelineStore.getState().setSelection(obj.id, [], [], false);
+      }}
+    >
       <Row label="Keys">
         {!keys.length && <span className="pl-1 text-[9px] leading-5 text-ed-muted/60">press I to insert</span>}
         {keys.map((k) => (
@@ -106,9 +128,16 @@ export function TimelineTracks({ obj, range }: { obj: SceneObject; range: Range 
             type="button"
             title={`Frame ${k.frame}`}
             aria-label={`Keyframe at frame ${k.frame}`}
-            onClick={() => setFrame(k.frame)}
-            className={`absolute top-1 h-2.5 w-2.5 -translate-x-1/2 rotate-45 border border-black/50 ${
-              k.frame === currentFrame ? "bg-ed-orange" : "bg-[#e8e8e8] hover:bg-ed-orange"
+            onClick={(e) => {
+              setFrame(k.frame);
+              pick({ kind: "key", frame: k.frame }, e.shiftKey || e.ctrlKey || e.metaKey);
+            }}
+            className={`absolute top-1 h-2.5 w-2.5 -translate-x-1/2 rotate-45 border ${
+              mine && sel.keys.includes(k.frame)
+                ? "border-white bg-ed-orange ring-1 ring-white"
+                : k.frame === currentFrame
+                  ? "border-black/50 bg-[#f5b26b]"
+                  : "border-black/50 bg-[#e8e8e8] hover:bg-ed-orange"
             }`}
             style={{ left: `${pct(k.frame)}%` }}
           />
@@ -122,8 +151,10 @@ export function TimelineTracks({ obj, range }: { obj: SceneObject; range: Range 
             length={obj.path.endFrame - obj.path.startFrame}
             range={range}
             className="bg-[#c0504d]/80"
-            title="Trajectory — drag to move, drag the right edge to change its duration"
+            title="Trajectory — drag to move, drag the right edge to change its duration. Click to pick, Ctrl+C / Ctrl+V to copy it"
             onChange={(s, len) => obj.path && setPath(obj.id, { ...obj.path, startFrame: s, endFrame: s + len })}
+            onPick={(add) => pick({ kind: "path" }, add)}
+            selected={mine && sel.path}
           >
             Trajectory {obj.path.startFrame}–{obj.path.endFrame}
           </Bar>
@@ -179,6 +210,8 @@ export function TimelineTracks({ obj, range }: { obj: SceneObject; range: Range 
               className="bg-[#3d7cc9]/85"
               title={`${clipLabel(s.clip, motions)}: frames ${s.startFrame}–${s.startFrame + s.length}`}
               onChange={(startFrame, length) => updateStrip(obj.id, s.id, { startFrame, length })}
+              onPick={(add) => pick({ kind: "strip", id: s.id }, add)}
+              selected={mine && sel.strips.includes(s.id)}
             >
               {clipLabel(s.clip, motions)}
               {s.loop ? " ⟳" : ""}

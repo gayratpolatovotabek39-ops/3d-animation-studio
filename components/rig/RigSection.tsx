@@ -15,6 +15,7 @@ import {
 import { loadBareModel, loadModelAsset } from "@/lib/models/modelLoader";
 import { useAssetStore } from "@/store/assetStore";
 import { useRigStore } from "@/store/rigStore";
+import { useChainStore } from "@/store/chainStore";
 import type { ModelAsset, ModelObject } from "@/types/scene";
 
 const btn =
@@ -54,6 +55,7 @@ export function RigSection({ obj, asset }: { obj: ModelObject; asset: ModelAsset
     try {
       const joints =
         !fresh && asset.autoRig ? (asset.autoRig as RigJoints) : estimateJoints(await loadBareModel(asset));
+      useChainStore.getState().stop(); // one editing mode at a time
       useRigStore.getState().start(obj.id, joints);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Modelni o'qib bo'lmadi.");

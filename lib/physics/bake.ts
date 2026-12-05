@@ -1,6 +1,7 @@
 import {
   Body,
   Box,
+  ConvexPolyhedron,
   Cylinder,
   Material,
   Plane,
@@ -14,6 +15,7 @@ import {
 import { Box3, Euler, Quaternion, Vector3 } from "three";
 import { activeKeys, isPhysicsBaked, poseAt } from "@/lib/animation";
 import { getEnvGeometry, isEnvAsset } from "@/lib/assets/environment";
+import { RAMP_FACES, RAMP_VERTS } from "@/lib/modeling/ramp";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
 import type { Keyframe, PhysicsProps, PhysicsWorldSettings, SceneObject, Vec3 } from "@/types/scene";
@@ -103,6 +105,14 @@ function shapeFor(obj: SceneObject, s: Vec3): { shape: Shape; offset: CVec3 } {
       return boxFromBounds(new Vector3(-0.55, -0.55, -0.15), new Vector3(0.55, 0.55, 0.15), s);
     case "plane":
       return boxFromBounds(new Vector3(-0.5, -0.5, -0.01), new Vector3(0.5, 0.5, 0.01), s);
+    case "ramp":
+      return {
+        shape: new ConvexPolyhedron({
+          vertices: RAMP_VERTS.map(([x, y, z]) => new CVec3(x * s[0], y * s[1], z * s[2])),
+          faces: RAMP_FACES,
+        }),
+        offset: zero,
+      };
     default: {
       const b = envBounds(obj.geometry);
       return boxFromBounds(b.min, b.max, s);

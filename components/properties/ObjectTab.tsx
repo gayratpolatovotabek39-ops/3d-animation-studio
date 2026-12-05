@@ -7,7 +7,7 @@ import { MathUtils } from "three";
 import { NumberField } from "@/components/ui/NumberField";
 import { Checkbox, Section } from "@/components/ui/Section";
 import { CutSection } from "./CutSection";
-import { AttachPlacement, ParentPicker, ShowRangeControls, SpotPicker } from "@/components/nodes/AttachControls";
+import { AttachPlacement, HoldControls, ParentPicker, ShowRangeControls, SpotPicker } from "@/components/nodes/AttachControls";
 import { EffectsSection } from "./EffectsSection";
 import { PhysicsSection } from "./PhysicsSection";
 import { addStrip, deleteSelected, duplicateSelected } from "@/lib/editorActions";
@@ -15,7 +15,7 @@ import { createTrajectory, framesForSpeed, getPathCurve, PATH_SPEEDS } from "@/l
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
-import type { ModelObject, SceneObject, Vec3 } from "@/types/scene";
+import type { ModelObject, PathDirection, SceneObject, Vec3 } from "@/types/scene";
 
 const AXES = [
   { label: "X", className: "text-[#ff5a6e]" },
@@ -138,6 +138,13 @@ const HEADINGS = [
   { label: "−90°", value: -Math.PI / 2, title: "Yonlama yursa — 90° o'ngga buradi" },
 ];
 
+/** Which way the object goes along its path. */
+const DIRECTIONS: { label: string; value: PathDirection; title: string }[] = [
+  { label: "➡ Oldinga", value: "forward", title: "Boshidan (yashil nuqta) oxirigacha yuradi" },
+  { label: "⬅ Orqaga", value: "backward", title: "Oxiridan boshiga qarab teskari yuradi" },
+  { label: "⇄ Borib-qaytish", value: "pingpong", title: "Oxirigacha borib, burilib, boshiga qaytib keladi" },
+];
+
 /** Trajectory: draw a path on the ground that the object follows over the timeline. */
 function PathSection({ obj }: { obj: SceneObject }) {
   const setPath = useSceneStore((s) => s.setPath);
@@ -238,6 +245,36 @@ function PathSection({ obj }: { obj: SceneObject }) {
               onChange={(f) => setPath(obj.id, { ...path, endFrame: Math.max(path.startFrame + 1, Math.round(f)) })}
             />
           </div>
+          <div className="flex flex-col gap-1">
+            <span className="text-[10px] text-ed-muted">Harakat yo&apos;nalishi</span>
+            <div className="grid grid-cols-3 gap-1">
+              {DIRECTIONS.map((d) => (
+                <button
+                  key={d.value}
+                  type="button"
+                  title={d.title}
+                  onClick={() => setPath(obj.id, { ...path, direction: d.value })}
+                  className={`h-6 rounded text-[10px] ${
+                    (path.direction ?? "forward") === d.value
+                      ? "bg-ed-accent text-white"
+                      : "bg-ed-field text-ed-text hover:bg-ed-hover"
+                  }`}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
+            <Checkbox
+              label="Orqasi bilan yursin (orqaga tisarilib)"
+              checked={!!path.backwards}
+              onChange={(backwards) => setPath(obj.id, { ...path, backwards })}
+            />
+            <Checkbox
+              label="Qattiq jismlar ustiga chiqsin (qiyalik, quti)"
+              checked={path.followGround !== false}
+              onChange={(followGround) => setPath(obj.id, { ...path, followGround })}
+            />
+          </div>
           <Checkbox
             label="Yo'nalish bo'yicha oldinga qarab yursin"
             checked={path.faceDirection}
@@ -310,6 +347,26 @@ function PathSection({ obj }: { obj: SceneObject }) {
           {obj.type === "model" && <PathAnimation obj={obj} />}
         </>
       )}
+    </Section>
+  );
+}
+
+/** 🧱 Solid surface: characters walking a path climb onto it instead of passing through. */
+function SolidSection({ obj }: { obj: SceneObject }) {
+  const setSolid = useSceneStore((s) => s.setSolid);
+  const staticBody = obj.physics?.body === "static";
+  return (
+    <Section title="Qattiq yuza (ustida yurish)" defaultOpen={!!obj.solid}>
+      <Checkbox
+        label="Qattiq: personajlar ustiga chiqib yursin"
+        checked={!!obj.solid || staticBody}
+        onChange={(solid) => setSolid(obj.id, solid)}
+      />
+      <p className="text-[10px] leading-snug text-ed-muted">
+        Traektoriya bo&apos;yicha yurgan personaj bu jism ustidan o&apos;tganda unga chiqadi: qiyalikdan ko&apos;tariladi,
+        qutiga chiqadi, chetidan tushadi. 45 sm dan baland pog&apos;onaga (devorga) chiqmaydi.
+        {staticBody && " Fizikada «static» bo'lgani uchun ham qattiq."}
+      </p>
     </Section>
   );
 }
@@ -424,6 +481,7 @@ export function ObjectTab({ obj }: { obj: SceneObject }) {
           <ParentPicker obj={obj} />
           <SpotPicker obj={obj} />
           <AttachPlacement obj={obj} />
+          <HoldControls obj={obj} />
           <ShowRangeControls obj={obj} />
           {obj.attach && (
             <p className="text-[10px] leading-snug text-ed-muted">
@@ -437,6 +495,8 @@ export function ObjectTab({ obj }: { obj: SceneObject }) {
       <PathSection obj={obj} />
 
       {(obj.type === "mesh" || obj.type === "model") && <EffectsSection obj={obj} />}
+
+      {(obj.type === "mesh" || obj.type === "model") && <SolidSection obj={obj} />}
 
       {(obj.type === "mesh" || obj.type === "model") && <PhysicsSection obj={obj} />}
 

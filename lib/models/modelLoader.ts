@@ -5,6 +5,8 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { captureRig, retargetClip, type RigData } from "@/lib/animation/retarget";
 import { rigWheels } from "@/lib/models/vehicleRig";
 import { applyAutoRig, estimateJoints, hasOwnSkeleton, rigKey, type RigJoints } from "@/lib/animation/autoRig";
+import { applyBoneChains, chainsKey, type ChainRig } from "@/lib/animation/boneChains";
+import { rigidifyHeldItems } from "@/lib/animation/rigidParts";
 import type { ClipInfo, ModelAsset, ModelFormat, ModelSource } from "@/types/scene";
 
 /**
@@ -26,6 +28,8 @@ export interface LoadedModel {
   clips: Map<string, AnimationClip>;
   /** The model's skeleton, for retargeting Motion library clips onto it. */
   rig: RigData;
+  /** Extra bone chains (wings, tails) drawn by the user, for the motion driver. */
+  chains: ChainRig[];
 }
 
 /** FBX files often carry an extra empty "Take 001": skip clips with no motion. */
@@ -75,13 +79,26 @@ const cache = new Map<string, Promise<LoadedModel>>();
 /** Parse (once) the model and all its animation files. Use with React `use()`. */
 export function loadModelAsset(asset: ModelAsset): Promise<LoadedModel> {
   const joints = asset.autoRig as RigJoints | undefined;
-  const key = `${asset.id}:${asset.sources.length}:${rigKey(joints)}:${asset.vehicle ?? ""}`;
+  const key = `${asset.id}:${asset.sources.length}:${rigKey(joints)}:${asset.vehicle ?? ""}:${chainsKey(asset.boneChains)}`;
   let p = cache.get(key);
   if (!p) {
     p = Promise.all(asset.sources.map(parseSource)).then((parsed) => {
       const scene = parsed[0].scene;
       // A static model with program-made bones: skin it before reading the rig.
       if (joints) applyAutoRig(scene, joints);
+      // A sword or spear in the hand moves as one solid piece instead of bending with the arm.
+      try {
+        rigidifyHeldItems(scene);
+      } catch (e) {
+        console.warn("Held item check failed", e);
+      }
+      // Wings, tails… drawn by the user get their own bones.
+      let chains: ChainRig[] = [];
+      try {
+        chains = applyBoneChains(scene, asset.boneChains);
+      } catch (e) {
+        console.warn("Bone chains failed", e);
+      }
       // Cars and bikes: wheels become separate parts that spin and steer.
       if (asset.vehicle) {
         try {
@@ -101,7 +118,7 @@ export function loadModelAsset(asset: ModelAsset): Promise<LoadedModel> {
         const other = sameRig ? null : retargetClip(clip, captureRig(parsed[info.source].scene), rig);
         clips.set(info.name, other ?? byName);
       }
-      return { scene, clips, rig };
+      return { scene, clips, rig, chains };
     });
     cache.set(key, p);
   }
@@ -153,6 +170,57 @@ export function inPlaceClip(clip: AnimationClip): AnimationClip {
   });
   c = new AnimationClip(clip.name, clip.duration, tracks);
   inPlaceCache.set(clip, c);
+  return c;
+}
+
+export interface LoopInfo {
+  /** Root (hips) bone the clip moves, if any. */
+  rootNode: string | null;
+  /** How far the root travels in one loop (bone space), to keep going on every repeat. */
+  delta: [number, number, number];
+  /** The last pose differs from the first: blend over the loop seam. */
+  needsSeam: boolean;
+}
+
+const loopCache = new WeakMap<AnimationClip, LoopInfo>();
+
+/** What happens when this clip repeats: root travel per loop and whether its ends match. */
+export function loopInfo(clip: AnimationClip): LoopInfo {
+  let info = loopCache.get(clip);
+  if (info) return info;
+  const positions = clip.tracks.filter((t) => t.name.endsWith(".position"));
+  const root = positions.find((t) => /hips|pelvis|root/i.test(t.name)) ?? positions[0];
+  let delta: [number, number, number] = [0, 0, 0];
+  if (root && root.values.length >= 6) {
+    const v = root.values, n = v.length;
+    delta = [v[n - 3] - v[0], 0, v[n - 1] - v[2]];
+  }
+  // Compare first and last rotation keys (angle between quaternions).
+  let worst = 0;
+  for (const t of clip.tracks) {
+    if (!t.name.endsWith(".quaternion") || t.values.length < 8) continue;
+    const v = t.values, n = v.length;
+    const dot = Math.abs(v[0] * v[n - 4] + v[1] * v[n - 3] + v[2] * v[n - 2] + v[3] * v[n - 1]);
+    worst = Math.max(worst, 2 * Math.acos(Math.min(1, dot)));
+  }
+  info = {
+    rootNode: root ? PropertyBinding.parseTrackName(root.name).nodeName : null,
+    delta,
+    needsSeam: worst > 0.06, // ≈ 3.5°
+  };
+  loopCache.set(clip, info);
+  return info;
+}
+
+const holdCache = new WeakMap<AnimationClip, AnimationClip>();
+
+/** A second copy of a clip, so it can play at another time next to itself (loop seam blending). */
+export function holdClip(clip: AnimationClip): AnimationClip {
+  let c = holdCache.get(clip);
+  if (!c) {
+    c = clip.clone();
+    holdCache.set(clip, c);
+  }
   return c;
 }
 

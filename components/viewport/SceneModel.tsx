@@ -1,23 +1,26 @@
 "use client";
 
 import { Component, memo, Suspense, use, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useThree } from "@react-three/fiber";
+import { createPortal, useThree, type ThreeEvent } from "@react-three/fiber";
+import { Line } from "@react-three/drei";
 import { AnimationMixer, Box3, Vector3, type Group, type Mesh, type Object3D, type SkinnedMesh } from "three";
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
-import { inPlaceClip, loadModelAsset, type LoadedModel } from "@/lib/models/modelLoader";
+import { holdClip, inPlaceClip, loadModelAsset, loopInfo, type LoadedModel } from "@/lib/models/modelLoader";
 import { motionClipFor, motionIdOf } from "@/lib/animation/motions";
-import { evaluateStrips } from "@/lib/models/strips";
+import { evaluateStrips, seamPoses } from "@/lib/models/strips";
 import { driveWheels } from "@/lib/models/vehicleRig";
 import { applyCloth, clothOffsets, driveCloth } from "@/lib/effects/cloth";
 import { useSceneStore } from "@/store/sceneStore";
 import { registerObject3D } from "@/lib/attach/registry";
 import { useAssetStore } from "@/store/assetStore";
 import { useRigStore } from "@/store/rigStore";
+import { useChainStore } from "@/store/chainStore";
+import { driveChains } from "@/lib/animation/boneChains";
 import { RigMarkers } from "@/components/rig/RigMarkers";
 import { useEditorStore } from "@/store/editorStore";
 import { useIsActive, useIsSelected } from "@/store/selectionStore";
 import { useSelectOnClick } from "./selectOnClick";
-import type { ModelAsset, ModelObject } from "@/types/scene";
+import type { ClipStrip, ModelAsset, ModelObject } from "@/types/scene";
 import { CharacterEffect } from "./CharacterEffect";
 import { TransformGizmo } from "./TransformGizmo";
 
@@ -64,17 +67,79 @@ function useStripAnimation(root: Object3D, loaded: LoadedModel, obj: ModelObject
     if (rest) mixer.clipAction(rest).reset().play();
     // Bone setup shows the model in its rest pose, where the joints are placed.
     if (rigging) root.traverse((o) => (o as SkinnedMesh).isSkinnedMesh && (o as SkinnedMesh).skeleton.pose());
+    // On a path the path moves the character: the clip's own forward motion would
+    // pull it ahead and snap it back on every loop, so it walks in place there.
+    const path = obj.path;
+    const onPath = (s: ClipStrip) =>
+      !!path && path.points.length > 1 && s.startFrame < path.endFrame && s.startFrame + s.length > path.startFrame;
+    // Root travel carried over from completed loops (walk without a path keeps going).
+    const carry = new Map<string, Vector3>();
     for (const p of poses) {
       const base = clipOf(p.strip.clip);
       if (!base) continue;
-      const action = mixer.clipAction(p.strip.inPlace ? inPlaceClip(base) : base);
-      action.reset().play();
-      action.time = p.time;
-      action.setEffectiveWeight(p.weight);
+      const inPlace = p.strip.inPlace || onPath(p.strip);
+      const clip = inPlace ? inPlaceClip(base) : base;
+      const info = loopInfo(base);
+      // Short blend across the loop seam when the clip's end doesn't match its start.
+      const seam = info.needsSeam ? Math.min(0.15, base.duration * 0.12) : 0;
+      for (const q of seamPoses(p, base.duration, seam)) {
+        const action = mixer.clipAction(q.hold ? holdClip(clip) : clip);
+        action.reset().play();
+        action.time = Math.min(q.time, base.duration - 1e-4);
+        action.setEffectiveWeight(q.weight);
+        if (!inPlace && q.cycle > 0 && info.rootNode) {
+          const c = carry.get(info.rootNode) ?? new Vector3();
+          c.x += info.delta[0] * q.cycle * q.weight;
+          c.z += info.delta[2] * q.cycle * q.weight;
+          carry.set(info.rootNode, c);
+        }
+      }
     }
     mixer.update(0);
+    for (const [node, c] of carry) {
+      const bone = root.getObjectByName(node);
+      if (bone) bone.position.add(c);
+    }
     invalidate();
-  }, [mixer, root, loaded, motions, obj.strips, frame, fps, invalidate, rigging, restClip]);
+  }, [mixer, root, loaded, motions, obj.strips, obj.path, frame, fps, invalidate, rigging, restClip]);
+}
+
+/** Wings, tails…: the user's extra bone chains flap / sway / swing on top of the animation. */
+function useBoneChains(root: Object3D, loaded: LoadedModel, obj: ModelObject, asset: ModelAsset, restPose: boolean) {
+  const frame = useEditorStore((s) => s.currentFrame);
+  const frameEnd = useEditorStore((s) => s.frameEnd);
+  const fps = useEditorStore((s) => s.fps);
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    const rigs = loaded.chains;
+    if (!rigs.length) return;
+    if (restPose) {
+      for (const rig of rigs) rig.bones.forEach((n, i) => root.getObjectByName(n)?.quaternion.copy(rig.rest[i]));
+    } else {
+      driveChains(root, rigs, asset.boneChains, obj, frame, fps, frameEnd, asset.forwardYaw ?? 0);
+    }
+    invalidate();
+  }, [root, loaded, obj, asset.boneChains, asset.forwardYaw, frame, fps, frameEnd, restPose, invalidate]);
+}
+
+/** While a bone chain is drawn on this model: its joints and the lines between them. */
+function ChainMarkers({ size }: { size: number }) {
+  const draft = useChainStore((s) => s.draft);
+  if (!draft) return null;
+  const r = size * 0.012;
+  return (
+    <group userData={{ editorOnly: true }}>
+      {draft.points.length > 1 && (
+        <Line points={draft.points} color="#f5d76e" lineWidth={3} depthTest={false} renderOrder={998} />
+      )}
+      {draft.points.map((p, i) => (
+        <mesh key={i} position={p} renderOrder={999} raycast={() => null}>
+          <sphereGeometry args={[i === 0 ? r * 1.4 : r, 14, 10]} />
+          <meshBasicMaterial color={i === 0 ? "#2c8a57" : "#f5d76e"} depthTest={false} transparent />
+        </mesh>
+      ))}
+    </group>
+  );
 }
 
 /** Cars and bikes: spin and steer the wheels from how the object moves. */
@@ -147,9 +212,23 @@ function ModelContent({ asset, obj, selected }: { asset: ModelAsset; obj: ModelO
   }, [root, obj.castShadow, obj.receiveShadow]);
 
   const rigging = useRigStore((s) => s.objectId === obj.id);
-  useStripAnimation(root, loaded, obj, rigging, asset.restClip);
+  const drawingChain = useChainStore((s) => s.objectId === obj.id);
+  // Bone setup and drawing a bone chain both show the model in its rest pose.
+  const restPose = rigging || drawingChain;
+  useStripAnimation(root, loaded, obj, restPose, asset.restClip);
+  useBoneChains(root, loaded, obj, asset, restPose);
   useWheels(root, obj, asset);
   useCloth(root, obj);
+  // Size of the model in its own units (for the chain joint markers).
+  const ownSize = useMemo(() => bounds.size.length() / Math.max(1e-6, Math.abs(root.scale.x)), [bounds, root]);
+
+  // Drawing a chain: a click on the model adds a joint where it was hit.
+  const onChainClick = (e: ThreeEvent<MouseEvent>) => {
+    if (!drawingChain || e.delta > 3) return;
+    e.stopPropagation();
+    const p = root.worldToLocal(e.point.clone());
+    useChainStore.getState().addPoint([p.x, p.y, p.z]);
+  };
 
   // While placing bones the joints sit inside the body: let clicks reach them.
   useEffect(() => {
@@ -165,9 +244,11 @@ function ModelContent({ asset, obj, selected }: { asset: ModelAsset; obj: ModelO
   return (
     <group scale={asset.baseScale} position-y={asset.groundOffset}>
       {/* Turned so the model's front is +Z: paths then drive it nose first. */}
-      <group rotation-y={asset.forwardYaw ?? 0}>
+      <group rotation-y={asset.forwardYaw ?? 0} onClick={drawingChain ? onChainClick : undefined}>
         <primitive object={root} />
         {rigging && <RigMarkers />}
+        {/* In the model file's own space, where the chain joints are stored. */}
+        {drawingChain && createPortal(<ChainMarkers size={ownSize} />, root)}
       </group>
       {selected && !rigging && (
         <mesh position={bounds.center} userData={{ editorOnly: true }} raycast={() => null}>

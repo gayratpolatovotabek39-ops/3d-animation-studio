@@ -1,9 +1,11 @@
+import { Box3, Euler, Matrix4, Quaternion, Vector3, type Mesh } from "three";
 import { newStrip } from "@/lib/models/strips";
+import { STEP_UP, supportAt } from "@/lib/physics/ground";
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
-import type { SceneObject, ShowRange, Vec3 } from "@/types/scene";
-import { worldTransform } from "./registry";
+import type { DropPose, HoldPose, SceneObject, ShowRange, Vec3 } from "@/types/scene";
+import { getObject3D, worldTransform } from "./registry";
 
 /**
  * Attaching objects to each other ("where") and showing them only for part
@@ -34,9 +36,9 @@ export function attachTo(childId: string, parentId: string, bone: string | null 
   const zero: Vec3 = [0, 0, 0];
   // A fresh attach (not just a bone change) starts right on the spot.
   if (child.attach?.parentId !== parentId) scene.updateTransform(childId, { position: zero });
-  // Keep how it follows when only the bone changes.
-  const follow = child.attach?.parentId === parentId ? child.attach.follow : undefined;
-  scene.setAttach(childId, { parentId, bone, ...(follow ? { follow } : {}) });
+  // Keep how it follows (and its grab / drop frames) when only the bone changes.
+  const same = child.attach?.parentId === parentId ? child.attach : null;
+  scene.setAttach(childId, same ? { ...same, bone } : { parentId, bone });
   return true;
 }
 
@@ -58,6 +60,109 @@ export function detach(childId: string) {
   if (world) scene.updateTransform(childId, world);
   else if (parent)
     scene.updateTransform(childId, { position: child.position.map((v, i) => v + parent.position[i]) as Vec3 });
+}
+
+// ---------- grab and drop on the timeline (ushlash / tashlash) ----------
+
+/** Current world pose of an object as drawn in the viewport. */
+function worldPose(id: string): HoldPose | null {
+  const w = worldTransform(id);
+  return w ? { position: w.position, rotation: w.rotation, scale: w.scale } : null;
+}
+
+/** The object's bounds in its own space (from what the viewport draws). */
+function localBounds(id: string): Box3 | null {
+  const o = getObject3D(id);
+  if (!o) return null;
+  o.updateWorldMatrix(true, true);
+  const inv = new Matrix4().copy(o.matrixWorld).invert();
+  const box = new Box3();
+  const m = new Matrix4();
+  o.traverse((c) => {
+    const mesh = c as Mesh;
+    if (!mesh.isMesh || c.userData.editorOnly || !mesh.geometry) return;
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    box.union(mesh.geometry.boundingBox!.clone().applyMatrix4(m.multiplyMatrices(inv, mesh.matrixWorld)));
+  });
+  return box.isEmpty() ? null : box;
+}
+
+/**
+ * How a dropped object comes to rest: its longest side turns flat (a sword
+ * lies down instead of standing on its tip) and it sits on the ground or on a
+ * solid surface under the hand.
+ */
+export function restingPose(id: string, pose: HoldPose): DropPose {
+  const q = new Quaternion().setFromEuler(new Euler(...pose.rotation, "XYZ"));
+  const box = localBounds(id);
+  const scale = new Vector3(...pose.scale);
+  let rest = q.clone();
+  if (box) {
+    const size = box.getSize(new Vector3()).multiply(scale).toArray().map(Math.abs);
+    const axis = size.indexOf(Math.max(...size));
+    const along = new Vector3().setComponent(axis, 1).applyQuaternion(q);
+    const flat = new Vector3(along.x, 0, along.z);
+    if (flat.lengthSq() < 1e-4) flat.set(Math.sin(pose.rotation[1]), 0, Math.cos(pose.rotation[1]));
+    // Turn the long side onto the floor (only if it isn't already nearly flat).
+    if (Math.abs(along.y) > 0.35) rest = new Quaternion().setFromUnitVectors(along.normalize(), flat.normalize()).multiply(q);
+  }
+  // Lowest point once lying there, below the object's origin.
+  let low = 0;
+  if (box) {
+    const c = new Vector3();
+    low = Infinity;
+    for (let i = 0; i < 8; i++) {
+      c.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z);
+      low = Math.min(low, c.multiply(scale).applyQuaternion(rest).y);
+    }
+  }
+  const { objects } = useSceneStore.getState();
+  const floor = supportAt(objects, pose.position[0], pose.position[2], pose.position[1] - STEP_UP, id);
+  const e = new Euler().setFromQuaternion(rest, "XYZ");
+  return {
+    ...pose,
+    restY: Math.min(pose.position[1], floor - low),
+    restRotation: [e.x, e.y, e.z],
+  };
+}
+
+/**
+ * ✋ The character picks the object up at this frame: until then it lies where
+ * it is now; from here it is in the hand (spot `bone`).
+ */
+export function grabAt(childId: string, parentId: string, bone: string | null, frame: number) {
+  const scene = useSceneStore.getState();
+  const child = scene.objects[childId];
+  if (!child) return false;
+  // Where it lies now, before the grab (the world pose, also when it hangs on something else).
+  const before = worldPose(childId) ?? { position: [...child.position], rotation: [...child.rotation], scale: [...child.scale] };
+  if (!attachTo(childId, parentId, bone)) return false;
+  const a = useSceneStore.getState().objects[childId]?.attach;
+  if (!a) return false;
+  const to = a.to != null && a.to > frame ? a.to : null;
+  scene.setAttach(childId, { ...a, from: frame, before, to, dropped: to != null ? a.dropped : null });
+  return true;
+}
+
+/** 🫳 The character lets go at this frame: the object falls from the hand and lies on the ground. */
+export function dropAt(childId: string, frame: number) {
+  const scene = useSceneStore.getState();
+  const a = scene.objects[childId]?.attach;
+  if (!a) return false;
+  if (a.from != null && frame <= a.from) return false;
+  // Measure where it is in the hand right now (the viewport shows this frame).
+  const held = worldPose(childId);
+  if (!held) return false;
+  scene.setAttach(childId, { ...a, to: frame, dropped: restingPose(childId, held) });
+  return true;
+}
+
+/** Hold for the whole timeline again (no grab / drop frames). */
+export function clearHoldTimes(childId: string) {
+  const scene = useSceneStore.getState();
+  const a = scene.objects[childId]?.attach;
+  if (!a) return;
+  scene.setAttach(childId, { parentId: a.parentId, bone: a.bone, ...(a.follow ? { follow: a.follow } : {}) });
 }
 
 /** Detach every object hanging on one of these (before they are deleted). */

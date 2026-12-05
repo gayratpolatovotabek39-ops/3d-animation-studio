@@ -8,13 +8,33 @@ export interface StripPose {
   /** Seconds into the clip. */
   time: number;
   weight: number;
+  /** Loops already completed (looping strips), so root motion can keep going instead of jumping back. */
+  cycle: number;
 }
 
 function stripTime(strip: ClipStrip, frame: number, fps: number, duration: number) {
   const local = Math.min(Math.max(frame - strip.startFrame, 0), strip.length);
   const t = (local / fps) * strip.speed;
-  if (duration <= 0) return 0;
-  return strip.loop ? t % duration : Math.min(t, duration);
+  if (duration <= 0) return { time: 0, cycle: 0 };
+  if (!strip.loop) return { time: Math.min(t, duration), cycle: 0 };
+  const cycle = Math.floor(t / duration);
+  return { time: t - cycle * duration, cycle };
+}
+
+/**
+ * Smooth loops: for the first `seam` seconds of each repeat, the pose blends
+ * from where the previous loop ended into the new loop's start. Clips whose
+ * last pose doesn't match their first would otherwise snap every loop.
+ * Returns the poses to play (the hold pose is marked with `hold`).
+ */
+export function seamPoses(p: StripPose, duration: number, seam: number): (StripPose & { hold?: boolean })[] {
+  if (!p.strip.loop || p.cycle < 1 || seam <= 0 || p.time >= seam) return [p];
+  const s = p.time / seam;
+  const w = s * s * (3 - 2 * s);
+  return [
+    { ...p, time: duration, cycle: p.cycle - 1, weight: p.weight * (1 - w), hold: true },
+    { ...p, weight: p.weight * w },
+  ];
 }
 
 /**
@@ -32,7 +52,7 @@ export function evaluateStrips(
   const sorted = [...strips].sort((a, b) => a.startFrame - b.startFrame);
   const started = sorted.filter((s) => s.startFrame <= frame);
   const cur = started.length ? started[started.length - 1] : sorted[0];
-  const pose = (s: ClipStrip, w: number): StripPose => ({ strip: s, time: stripTime(s, frame, fps, durationOf(s.clip)), weight: w });
+  const pose = (s: ClipStrip, w: number): StripPose => ({ strip: s, ...stripTime(s, frame, fps, durationOf(s.clip)), weight: w });
 
   const prev = started.length > 1 ? started[started.length - 2] : null;
   const into = frame - cur.startFrame;
