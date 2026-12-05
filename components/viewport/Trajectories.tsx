@@ -203,13 +203,17 @@ function AnimationEvaluator() {
   const keys = useSceneStore(useShallow((s) => s.order.map((id) => s.objects[id]?.keyframes)));
 
   useEffect(() => {
-    const { objects, order, updateTransform } = useSceneStore.getState();
+    // One store update for the whole frame (not one per object): every panel
+    // watching the scene re-renders once instead of once per moving object.
+    const { objects, order, updateTransforms } = useSceneStore.getState();
+    const patches: Record<string, NonNullable<ReturnType<typeof poseAt>>> = {};
     for (const id of order) {
       const obj: SceneObject | undefined = objects[id];
       if (!obj) continue;
       const pose = poseAt(obj, frame);
-      if (pose) updateTransform(id, pose);
+      if (pose) patches[id] = pose;
     }
+    updateTransforms(patches);
   }, [frame, paths, keys]);
 
   return null;

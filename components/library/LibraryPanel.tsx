@@ -6,10 +6,12 @@ import {
   Flower2,
   Layers,
   Lamp,
+  Leaf,
   LampCeiling,
   Lightbulb,
   LightbulbOff,
   Loader2,
+  Moon,
   Mountain,
   Palette,
   PersonStanding,
@@ -17,8 +19,12 @@ import {
   Upload,
   Siren,
   Sprout,
+  Sun,
+  Sunrise,
+  Sunset,
   TreeDeciduous,
   Trees,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import { useRef, useState, type ChangeEvent } from "react";
@@ -44,6 +50,9 @@ import {
 } from "@/lib/editorActions";
 import { useSelectedObject } from "@/hooks/useSelectedObject";
 import { useSelectionStore } from "@/store/selectionStore";
+import { useSceneStore } from "@/store/sceneStore";
+import { LANDSCAPE_LOOKS } from "@/lib/environment/landscape";
+import { applyLandscapeLook } from "@/components/properties/LandscapeSection";
 import { LIGHT_LABELS, LIGHT_PRESETS } from "@/lib/lights";
 import { LIGHT_ICONS, PRIMITIVE_ICONS } from "@/lib/primitiveIcons";
 import type { LightKind, PrimitiveType } from "@/types/scene";
@@ -88,6 +97,8 @@ const PRESET_ICONS: Record<string, LucideIcon> = {
   rgb: Palette,
 };
 
+const LOOK_ICONS: Record<string, LucideIcon> = { dusk: Sunset, morning: Sunrise, day: Sun, autumn: Leaf, night: Moon };
+
 const categories: LibraryCategory[] = [
   {
     title: "Primitives",
@@ -104,6 +115,26 @@ const categories: LibraryCategory[] = [
   {
     title: "Environment",
     items: ENV_ASSET_TYPES.map((t) => primitive(t, ENV_ASSET_LABELS[t])),
+  },
+  {
+    title: "Landshaft",
+    items: [
+      ...LANDSCAPE_LOOKS.map((l) => ({
+        id: `land-${l.id}`,
+        label: l.label,
+        icon: LOOK_ICONS[l.id] ?? Mountain,
+        onAdd: () => applyLandscapeLook(l.id),
+      })),
+      {
+        id: "land-off",
+        label: "O'chirish",
+        icon: X,
+        onAdd: () => {
+          const w = useSceneStore.getState().world;
+          if (w.landscape) useSceneStore.getState().updateWorld({ landscape: { ...w.landscape, enabled: false } });
+        },
+      },
+    ],
   },
   {
     title: "Scatter",

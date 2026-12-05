@@ -289,11 +289,162 @@ function flipWinding(g: BufferGeometry) {
 }
 
 /**
+ * The mesh as a graph: vertices at the same spot (UV / normal seams) become
+ * one, and each one lists its neighbours along the triangle edges (CSR form).
+ */
+function weldGraph(geo: BufferGeometry, eps: number) {
+  const pos = geo.attributes.position;
+  const rep = new Int32Array(pos.count);
+  const ids = new Map<number, number>();
+  const q = 1 / Math.max(eps, 1e-9);
+  // Grid cell as one number (17 bits per axis): much faster than text keys.
+  const cell = (v: number) => Math.min(131071, Math.max(0, Math.round(v * q) + 65536));
+  for (let i = 0; i < pos.count; i++) {
+    const k = cell(pos.getX(i)) + cell(pos.getY(i)) * 131072 + cell(pos.getZ(i)) * 17179869184;
+    let id = ids.get(k);
+    if (id === undefined) ids.set(k, (id = ids.size));
+    rep[i] = id;
+  }
+  const count = ids.size;
+  const index = geo.index;
+  const tri = index ? index.count : pos.count - (pos.count % 3);
+  const at = (t: number) => rep[index ? index.getX(t) : t];
+  const deg = new Int32Array(count + 1);
+  for (let t = 0; t < tri; t += 3) {
+    const a = at(t), b = at(t + 1), c = at(t + 2);
+    deg[a] += 2;
+    deg[b] += 2;
+    deg[c] += 2;
+  }
+  const adjStart = new Int32Array(count + 1);
+  for (let v = 0; v < count; v++) adjStart[v + 1] = adjStart[v] + deg[v];
+  const fill = adjStart.slice(0, count);
+  const adj = new Int32Array(adjStart[count]);
+  const link = (x: number, y: number) => {
+    adj[fill[x]++] = y;
+  };
+  for (let t = 0; t < tri; t += 3) {
+    const a = at(t), b = at(t + 1), c = at(t + 2);
+    link(a, b);
+    link(a, c);
+    link(b, a);
+    link(b, c);
+    link(c, a);
+    link(c, b);
+  }
+  return { rep, count, adj, adjStart };
+}
+
+/**
+ * Pieces of the mesh not joined to the rest (found along the edges) that are
+ * smaller than `maxSize` get one set of weights, so they move without bending.
+ */
+function rigidPieces(
+  W: Float32Array,
+  S: number,
+  count: number,
+  adj: Int32Array,
+  adjStart: Int32Array,
+  geo: BufferGeometry,
+  rep: Int32Array,
+  maxSize: number,
+) {
+  const pos = geo.attributes.position;
+  const at = new Int32Array(count).fill(-1); // a vertex index for each welded vertex
+  for (let i = 0; i < pos.count; i++) if (at[rep[i]] < 0) at[rep[i]] = i;
+  const piece = new Int32Array(count).fill(-1);
+  const stack: number[] = [];
+  const members: number[] = [];
+  const avg = new Float32Array(S);
+  for (let start = 0; start < count; start++) {
+    if (piece[start] >= 0) continue;
+    members.length = 0;
+    stack.push(start);
+    piece[start] = start;
+    let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    while (stack.length) {
+      const v = stack.pop()!;
+      members.push(v);
+      const i = at[v];
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+      for (let e = adjStart[v]; e < adjStart[v + 1]; e++) {
+        const n = adj[e];
+        if (piece[n] < 0) {
+          piece[n] = start;
+          stack.push(n);
+        }
+      }
+    }
+    if (members.length < 2 || Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) > maxSize) continue;
+    avg.fill(0);
+    for (const v of members) for (let s = 0; s < S; s++) avg[s] += W[v * S + s];
+    for (let s = 0; s < S; s++) avg[s] /= members.length;
+    for (const v of members) W.set(avg, v * S);
+  }
+}
+
+/** Drop the triangles whose corners belong to body parts that don't touch. */
+function cutBridges(geo: BufferGeometry, rep: Int32Array, dom: Int32Array, nearM: Uint8Array, S: number) {
+  const count = geo.attributes.position.count;
+  const src = geo.index ? geo.index.array : Array.from({ length: count - (count % 3) }, (_, i) => i);
+  const kept: number[] = [];
+  // Material groups are triangle ranges: rebuild them for the kept triangles.
+  const groups = geo.groups.length ? geo.groups : [{ start: 0, count: src.length, materialIndex: 0 }];
+  const newGroups: { start: number; count: number; materialIndex: number }[] = [];
+  for (const g of groups) {
+    const start = kept.length;
+    const end = Math.min(src.length, g.start + g.count);
+    for (let t = g.start; t + 2 < end; t += 3) {
+      const a = dom[rep[src[t]]], b = dom[rep[src[t + 1]]], c = dom[rep[src[t + 2]]];
+      if (nearM[a * S + b] && nearM[b * S + c] && nearM[a * S + c]) kept.push(src[t], src[t + 1], src[t + 2]);
+    }
+    newGroups.push({ start, count: kept.length - start, materialIndex: g.materialIndex ?? 0 });
+  }
+  if (kept.length === src.length) return;
+  geo.setIndex(kept);
+  if (geo.groups.length) {
+    geo.clearGroups();
+    for (const g of newGroups) geo.addGroup(g.start, g.count, g.materialIndex);
+  }
+}
+
+/**
  * Build the skeleton and turn every mesh into a skinned mesh bound to it.
  * Meshes are moved straight under `root` with their geometry baked in root
  * space. Does nothing when the model already has its own skeleton.
  */
+/** Let the browser draw a frame and handle input between heavy steps. */
+const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/**
+ * Like {@link applyAutoRig}, but works mesh by mesh with pauses, so adding a
+ * big statue (90k triangles) doesn't freeze the editor for a second.
+ */
+export async function applyAutoRigAsync(root: Object3D, joints: RigJoints): Promise<boolean> {
+  const steps = autoRigSteps(root, joints);
+  let r = steps.next();
+  while (!r.done) {
+    await breathe();
+    r = steps.next();
+  }
+  return r.value;
+}
+
 export function applyAutoRig(root: Object3D, joints: RigJoints): boolean {
+  const steps = autoRigSteps(root, joints);
+  let r = steps.next();
+  while (!r.done) r = steps.next();
+  return r.value;
+}
+
+/** The auto-rig as steps: it pauses (yields) after each mesh and after each heavy pass. */
+function* autoRigSteps(root: Object3D, joints: RigJoints): Generator<void, boolean> {
   if (hasOwnSkeleton(root)) return false;
   root.updateWorldMatrix(true, true);
   const inv = new Matrix4().copy(root.matrixWorld).invert();
@@ -327,13 +478,6 @@ export function applyAutoRig(root: Object3D, joints: RigJoints): boolean {
       ? [{ index, a: new Vector3(...joints[at]), b: new Vector3(...joints[to ?? at]), r: thick * height }]
       : [],
   );
-  const ab = new Vector3(), ap = new Vector3(), v = new Vector3();
-  const segDist = (s: (typeof segs)[number], p: Vector3) => {
-    ab.subVectors(s.b, s.a);
-    const l2 = ab.lengthSq();
-    const t = l2 > 0 ? Math.min(1, Math.max(0, ap.subVectors(p, s.a).dot(ab) / l2)) : 0;
-    return v.copy(s.a).addScaledVector(ab, t).distanceTo(p);
-  };
 
   const meshes: Mesh[] = [];
   root.traverse((o) => {
@@ -341,8 +485,35 @@ export function applyAutoRig(root: Object3D, joints: RigJoints): boolean {
     if (m.isMesh && !m.userData.editorOnly && m.geometry?.attributes.position) meshes.push(m);
   });
 
-  const w = new Float32Array(segs.length);
-  const p = new Vector3();
+  // Which weighted bones touch each other (parent ↔ child, skipping unweighted
+  // bones). A vertex only blends between touching bones, so a hand resting on
+  // the thigh or the inner thighs never get stitched together and torn apart.
+  const segOfBone = new Map(segs.map((s, i) => [BONES[s.index][0], i]));
+  const near = segs.map((_, i) => new Set([i]));
+  segs.forEach((s, i) => {
+    for (let parent = BONES[s.index][2]; parent; parent = BONES.find((b) => b[0] === parent)![2]) {
+      const pi = segOfBone.get(parent);
+      if (pi === undefined) continue;
+      near[i].add(pi);
+      near[pi].add(i);
+      break;
+    }
+  });
+
+  const S = segs.length;
+  const nearM = new Uint8Array(S * S);
+  near.forEach((set, i) => set.forEach((j) => (nearM[i * S + j] = 1)));
+  // The same as flat lists (CSR), for the hot loops.
+  const nearStart = new Int32Array(S + 1);
+  near.forEach((set, i) => (nearStart[i + 1] = nearStart[i] + set.size));
+  const nearCols = Int32Array.from(near.flatMap((set) => [...set]));
+  // Segments as numbers: start xyz, direction xyz, 1/length², 1/radius².
+  const sg = new Float64Array(S * 8);
+  segs.forEach((s, i) => {
+    const d = new Vector3().subVectors(s.b, s.a);
+    const l2 = d.lengthSq();
+    sg.set([s.a.x, s.a.y, s.a.z, d.x, d.y, d.z, l2 > 0 ? 1 / l2 : 0, 1 / (s.r * s.r)], i * 8);
+  });
   for (const mesh of meshes) {
     const local = new Matrix4().multiplyMatrices(inv, mesh.matrixWorld);
     const geo = mesh.geometry.clone();
@@ -351,19 +522,102 @@ export function applyAutoRig(root: Object3D, joints: RigJoints): boolean {
     geo.applyMatrix4(local);
     if (local.determinant() < 0) flipWinding(geo);
     const pos = geo.attributes.position;
+    const { rep, count, adj, adjStart } = weldGraph(geo, height * 1e-4);
+
+    // 1. Raw weights per welded vertex: distance to each bone, limited to the
+    //    closest bone and the bones touching it.
+    const W = new Float32Array(count * S);
+    const dom = new Int32Array(count); // closest bone of each vertex
+    const seen = new Uint8Array(count);
+    for (let i = 0; i < pos.count; i++) {
+      const r = rep[i];
+      if (seen[r]) continue;
+      seen[r] = 1;
+      const px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i);
+      let best = 0, bestW = -1;
+      const row = r * S;
+      for (let s = 0; s < S; s++) {
+        // Distance from the point to the bone segment, in units of the part's thickness.
+        const o = s * 8;
+        const dx = px - sg[o], dy = py - sg[o + 1], dz = pz - sg[o + 2];
+        let t = (dx * sg[o + 3] + dy * sg[o + 4] + dz * sg[o + 5]) * sg[o + 6];
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const ex = dx - sg[o + 3] * t, ey = dy - sg[o + 4] * t, ez = dz - sg[o + 5] * t;
+        const d2 = (ex * ex + ey * ey + ez * ez) * sg[o + 7];
+        const ws = 1 / (d2 * d2 + 1e-4);
+        W[row + s] = ws;
+        if (ws > bestW) {
+          bestW = ws;
+          best = s;
+        }
+      }
+      dom[r] = best;
+      let total = 0;
+      const nb = best * S;
+      for (let s = 0; s < S; s++) {
+        if (!nearM[nb + s]) W[row + s] = 0;
+        total += W[row + s];
+      }
+      for (let s = 0; s < S; s++) W[row + s] /= total || 1;
+    }
+
+    yield;
+    // 2. Smooth the weights along the surface, so neighbouring vertices move
+    //    alike and no triangle gets pulled into a spike. Smoothing doesn't
+    //    cross where two unrelated parts touch (a hand fused to the thigh).
+    // Only the bones a vertex may use (its own and the touching ones, at most
+    // five) are smoothed, so this stays quick on big models.
+    let src = W, dst = new Float32Array(W.length);
+    for (let it = 0; it < 6; it++) {
+      for (let v = 0; v < count; v++) {
+        const row = v * S;
+        const dv = dom[v];
+        const c0 = nearStart[dv], c1 = nearStart[dv + 1];
+        for (let ci = c0; ci < c1; ci++) dst[row + nearCols[ci]] = 0;
+        let links = 0;
+        for (let e = adjStart[v]; e < adjStart[v + 1]; e++) {
+          const n = adj[e];
+          if (!nearM[dv * S + dom[n]]) continue;
+          links++;
+          const nr = n * S;
+          for (let ci = c0; ci < c1; ci++) dst[row + nearCols[ci]] += src[nr + nearCols[ci]];
+        }
+        const k = links ? 0.5 / links : 0;
+        for (let ci = c0; ci < c1; ci++) {
+          const c = row + nearCols[ci];
+          dst[c] = links ? 0.5 * src[c] + k * dst[c] : src[c];
+        }
+      }
+      [src, dst] = [dst, src];
+    }
+    if (src !== W) W.set(src);
+    for (let v = 0; v < count; v++) {
+      const row = v * S;
+      const c0 = nearStart[dom[v]], c1 = nearStart[dom[v] + 1];
+      let total = 0;
+      for (let ci = c0; ci < c1; ci++) total += W[row + nearCols[ci]];
+      if (total > 0) for (let ci = c0; ci < c1; ci++) W[row + nearCols[ci]] /= total;
+    }
+
+    // 3. Small separate pieces (spikes, claws, armour plates, horns) move as
+    //    one solid piece: every vertex gets the piece's average weights.
+    rigidPieces(W, S, count, adj, adjStart, geo, rep, height * 0.16);
+
+    // A statue's hand fused to its thigh (or an arm to the ribs) has triangles
+    // joining the two: when the arm swings they stretch into long webs. Cut
+    // them, like a rigger separating the hand from the leg.
+    cutBridges(geo, rep, dom, nearM, S);
+
+    // 4. Four strongest bones per vertex.
     const idx = new Uint16Array(pos.count * 4);
     const wts = new Float32Array(pos.count * 4);
+    const w = new Float32Array(S);
     for (let i = 0; i < pos.count; i++) {
-      p.fromBufferAttribute(pos, i);
-      for (let s = 0; s < segs.length; s++) {
-        const d = segDist(segs[s], p) / segs[s].r;
-        w[s] = 1 / (d * d * d * d + 1e-4);
-      }
-      // Four strongest bones.
+      w.set(W.subarray(rep[i] * S, rep[i] * S + S));
       let total = 0;
       for (let k = 0; k < 4; k++) {
-        let bi = -1, bw = 0;
-        for (let s = 0; s < segs.length; s++) if (w[s] > bw) {
+        let bi = -1, bw = 1e-6;
+        for (let s = 0; s < S; s++) if (w[s] > bw) {
           bw = w[s];
           bi = s;
         }
@@ -373,7 +627,12 @@ export function applyAutoRig(root: Object3D, joints: RigJoints): boolean {
         total += bw;
         w[bi] = 0;
       }
-      for (let k = 0; k < 4; k++) wts[i * 4 + k] /= total || 1;
+      if (total === 0) {
+        idx[i * 4] = 0; // hips
+        wts[i * 4] = 1;
+        total = 1;
+      }
+      for (let k = 0; k < 4; k++) wts[i * 4 + k] /= total;
     }
     geo.setAttribute("skinIndex", new BufferAttribute(idx, 4));
     geo.setAttribute("skinWeight", new BufferAttribute(wts, 4));
@@ -388,6 +647,7 @@ export function applyAutoRig(root: Object3D, joints: RigJoints): boolean {
     skinned.updateMatrixWorld(true);
     skinned.bind(skeleton, skinned.matrixWorld);
     mesh.parent?.remove(mesh);
+    yield;
   }
   return true;
 }

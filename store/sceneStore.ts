@@ -46,6 +46,11 @@ interface SceneState {
   /** Swap an object for a different one with the same id (keeps its place in the outliner). */
   replaceObject: (obj: SceneObject) => void;
   updateTransform: (id: string, patch: TransformPatch) => void;
+  /**
+   * Move many objects in one store update (animation playback). Objects whose
+   * values didn't change keep their reference, so nothing re-renders for them.
+   */
+  updateTransforms: (patches: Record<string, TransformPatch>) => void;
   renameObject: (id: string, name: string) => void;
   toggleVisibility: (id: string) => void;
 
@@ -131,6 +136,18 @@ const defaultSun: LightObject = {
 type Patchable = Pick<SceneState, "objects">;
 
 /** Replace a single object immutably; returns unchanged state if id is unknown or fn returns null. */
+const sameVec = (a: readonly number[] | undefined, b: readonly number[] | undefined) =>
+  a === b || (!!a && !!b && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-7));
+
+/** Would this patch change the object's position, rotation, scale or visibility? */
+function transformChanged(obj: SceneObject, patch: TransformPatch) {
+  for (const [k, v] of Object.entries(patch)) {
+    const cur = (obj as unknown as Record<string, unknown>)[k];
+    if (Array.isArray(v) ? !sameVec(cur as number[], v) : cur !== v) return true;
+  }
+  return false;
+}
+
 function patchObject(state: Patchable, id: string, fn: (obj: SceneObject) => SceneObject | null) {
   const obj = state.objects[id];
   const next = obj ? fn(obj) : null;
@@ -167,6 +184,18 @@ export const useSceneStore = create<SceneState>()((set) => ({
     }),
 
   updateTransform: (id, patch) => set((s) => patchObject(s, id, (obj) => ({ ...obj, ...patch }))),
+
+  updateTransforms: (patches) =>
+    set((s) => {
+      let objects: Record<string, SceneObject> | null = null;
+      for (const [id, patch] of Object.entries(patches)) {
+        const obj = s.objects[id];
+        if (!obj || !transformChanged(obj, patch)) continue;
+        objects ??= { ...s.objects };
+        objects[id] = { ...obj, ...patch };
+      }
+      return objects ? { objects } : s;
+    }),
 
   renameObject: (id, name) => set((s) => patchObject(s, id, (obj) => ({ ...obj, name }))),
 

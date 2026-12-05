@@ -23,6 +23,7 @@ import { Trajectories } from "./Trajectories";
 import { BrushTool } from "./BrushTool";
 import { Weather } from "./Weather";
 import { Wind } from "./Wind";
+import { Landscape } from "./Landscape";
 
 /**
  * Procedural studio environment for reflections (metals look black without one).
@@ -60,8 +61,9 @@ function World() {
 }
 
 /**
- * Bloom post-processing. Mounted only while bloom is on: its priority-1
- * useFrame takes over rendering from R3F, so with bloom off nothing changes.
+ * Bloom and grading post-processing. Mounted only while one of them is on:
+ * its priority-1 useFrame takes over rendering from R3F, so with both off
+ * nothing changes.
  */
 function BloomPass() {
   const gl = useThree((s) => s.gl);
@@ -69,15 +71,21 @@ function BloomPass() {
   const buf = useMemo(() => new Vector2(), []);
   const invalidate = useThree((s) => s.invalidate);
   const settings = useSceneStore((s) => s.world.bloom);
+  const grade = useSceneStore((s) => s.world.grade);
 
   useEffect(() => () => bloom.dispose(), [bloom]);
-  useEffect(() => invalidate(), [settings, invalidate]);
+  useEffect(() => invalidate(), [settings, grade, invalidate]);
+  // Draw once more right after mounting, when the passes have their real size.
+  useEffect(() => {
+    const t = setTimeout(() => invalidate(), 60);
+    return () => clearTimeout(t);
+  }, [invalidate]);
 
   useFrame(({ scene, camera }) => {
-    const s = useSceneStore.getState().world.bloom;
-    if (!s) return;
+    const w = useSceneStore.getState().world;
+    const ed = useEditorStore.getState();
     gl.getDrawingBufferSize(buf);
-    bloom.render(scene, camera, buf.x, buf.y, s);
+    bloom.render(scene, camera, buf.x, buf.y, w.bloom, w.grade, ed.currentFrame / ed.fps);
   }, 1);
   return null;
 }
@@ -118,7 +126,9 @@ export default function Viewport() {
   const showGrid = useEditorStore((s) => s.showGrid);
   const showGizmo = useEditorStore((s) => s.showGizmo);
   const lookThrough = useEditorStore((s) => s.lookThrough);
-  const bloomOn = useSceneStore((s) => !!s.world.bloom?.enabled);
+  const bloomOn = useSceneStore((s) => !!s.world.bloom?.enabled || !!s.world.grade?.enabled);
+  // The landscape has its own ground: the editor grid and shadow floor would fight with it.
+  const landscapeOn = useSceneStore((s) => !!s.world.landscape?.enabled);
   const three = useRef<(() => RootState) | null>(null);
 
   return (
@@ -145,10 +155,11 @@ export default function Viewport() {
         <BrushTool />
         <Weather />
         <Wind />
-        <ShadowCatcher />
+        <Landscape />
+        {!landscapeOn && <ShadowCatcher />}
         {bloomOn && <BloomPass />}
 
-        {showGrid && (
+        {showGrid && !landscapeOn && (
           <Grid
             infiniteGrid
             cellSize={1}

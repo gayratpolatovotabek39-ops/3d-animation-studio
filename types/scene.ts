@@ -473,8 +473,56 @@ export interface BloomSettings {
   threshold: number;
 }
 
+/**
+ * 🏞 Stylized landscape (painterly indie-game look): a gradient sky with a
+ * cloud band, rolling hills around a flat stage, and wind-blown GPU grass.
+ */
+export interface LandscapeSettings {
+  enabled: boolean;
+  /** Look it was made from (LANDSCAPE_LOOKS id), for the UI. */
+  look: string;
+  skyTop: string;
+  skyHorizon: string;
+  /** Soft cloud band above the horizon. */
+  cloudColor: string;
+  /** 0–1. */
+  clouds: number;
+  /** Height of the hills (metres). */
+  hills: number;
+  /** Flat stage around the centre where characters stand (metres). */
+  flatRadius: number;
+  /** Changes the shape of the hills. */
+  seed: number;
+  grass: boolean;
+  /** Blades per square metre near the centre. */
+  grassDensity: number;
+  /** Blade height (metres). */
+  grassHeight: number;
+  /** How far from the centre the grass grows (metres). */
+  grassRadius: number;
+  grassBase: string;
+  grassTip: string;
+}
+
+/** 🎨 Final picture grading (after bloom): vignette, film grain, colour. */
+export interface GradeSettings {
+  enabled: boolean;
+  /** 0–1: darker corners. */
+  vignette: number;
+  /** 0–1: film / paint grain. */
+  grain: number;
+  /** 0–2 (1 = unchanged). */
+  saturation: number;
+  /** 0.5–1.5 (1 = unchanged). */
+  contrast: number;
+  /** −1 cold … +1 warm. */
+  warmth: number;
+}
+
 /** Scene-wide environment: background, ambient light, reflections and fog. */
 export interface WorldSettings {
+  landscape?: LandscapeSettings;
+  grade?: GradeSettings;
   backgroundColor: string;
   ambientSkyColor: string;
   ambientGroundColor: string;

@@ -185,8 +185,8 @@ function createFrameRenderer(size: RenderSize, quality: RenderQuality) {
   gl.setPixelRatio(1);
   gl.setSize(w * q.supersample, h * q.supersample, false);
   // Bloom settings are read when the render starts.
-  const bloomSettings = useSceneStore.getState().world.bloom;
-  const bloom = bloomSettings?.enabled ? new BloomRenderer(gl) : null;
+  const { bloom: bloomSettings, grade } = useSceneStore.getState().world;
+  const bloom = bloomSettings?.enabled || grade?.enabled ? new BloomRenderer(gl) : null;
 
   return {
     canvas: out,
@@ -199,7 +199,10 @@ function createFrameRenderer(size: RenderSize, quality: RenderQuality) {
       renderCamera().getWorldQuaternion(cam.quaternion);
       cam.aspect = w / h;
       cam.updateProjectionMatrix();
-      if (bloom) bloom.render(scene, cam, w * q.supersample, h * q.supersample, bloomSettings!);
+      if (bloom) {
+        const ed = useEditorStore.getState();
+        bloom.render(scene, cam, w * q.supersample, h * q.supersample, bloomSettings, grade, ed.currentFrame / ed.fps);
+      }
       else gl.render(scene, cam);
       // Copy (and downscale when supersampling) in the same task — the WebGL
       // buffer is cleared after compositing.

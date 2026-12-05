@@ -4,7 +4,7 @@ import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { captureRig, retargetClip, type RigData } from "@/lib/animation/retarget";
 import { rigWheels } from "@/lib/models/vehicleRig";
-import { applyAutoRig, estimateJoints, hasOwnSkeleton, rigKey, type RigJoints } from "@/lib/animation/autoRig";
+import { applyAutoRigAsync, estimateJoints, hasOwnSkeleton, rigKey, type RigJoints } from "@/lib/animation/autoRig";
 import { applyBoneChains, chainsKey, type ChainRig } from "@/lib/animation/boneChains";
 import { rigidifyHeldItems } from "@/lib/animation/rigidParts";
 import type { ClipInfo, ModelAsset, ModelFormat, ModelSource } from "@/types/scene";
@@ -76,16 +76,29 @@ function nameClips(parsed: ParsedSource[], sources: ModelSource[]) {
 
 const cache = new Map<string, Promise<LoadedModel>>();
 
+/**
+ * A file just read to measure a new library model, kept for the load that
+ * follows right after, so the same GLB isn't downloaded and parsed twice.
+ */
+const handoff = new Map<string, ParsedSource>();
+const parseOnce = (source: ModelSource) => {
+  const ready = handoff.get(source.src);
+  if (!ready) return parseSource(source);
+  handoff.delete(source.src);
+  return Promise.resolve(ready);
+};
+
 /** Parse (once) the model and all its animation files. Use with React `use()`. */
 export function loadModelAsset(asset: ModelAsset): Promise<LoadedModel> {
   const joints = asset.autoRig as RigJoints | undefined;
   const key = `${asset.id}:${asset.sources.length}:${rigKey(joints)}:${asset.vehicle ?? ""}:${chainsKey(asset.boneChains)}`;
   let p = cache.get(key);
   if (!p) {
-    p = Promise.all(asset.sources.map(parseSource)).then((parsed) => {
+    p = Promise.all(asset.sources.map(parseOnce)).then(async (parsed) => {
       const scene = parsed[0].scene;
       // A static model with program-made bones: skin it before reading the rig.
-      if (joints) applyAutoRig(scene, joints);
+      // Done in steps with pauses: a big statue would otherwise freeze the editor.
+      if (joints) await applyAutoRigAsync(scene, joints);
       // A sword or spear in the hand moves as one solid piece instead of bending with the arm.
       try {
         rigidifyHeldItems(scene);
@@ -121,7 +134,7 @@ export function loadModelAsset(asset: ModelAsset): Promise<LoadedModel> {
       return { scene, clips, rig, chains };
     });
     cache.set(key, p);
-  }
+  } else for (const s of asset.sources) handoff.delete(s.src); // already loaded: nothing to hand over
   return p;
 }
 
@@ -291,6 +304,9 @@ export async function createUrlModelAsset(
     mixer.update(0);
     parsed.scene.updateMatrixWorld(true);
   }
+  // An untouched parse can be reused by the load (a posed one can't: the
+  // loader needs the bind pose).
+  if (!rest) handoff.set(url, parsed);
   // Skinned models are measured as posed (precise box follows the bones).
   const box = new Box3().setFromObject(parsed.scene, !!rest);
   const dims = box.getSize(new Vector3());
