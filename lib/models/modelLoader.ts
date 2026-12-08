@@ -5,12 +5,14 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import type { ClipInfo, ModelAsset, ModelFormat, ModelSource } from "@/types/scene";
 
 /**
- * Loading user-imported models. Files are kept as data URLs inside the
- * project; parsed results are cached per asset so every instance shares them.
+ * Loading user-imported models. Imported files are held in memory as object
+ * URLs (no base64 copy, so big files stay cheap) and are embedded into the
+ * project only when it is saved; parsed results are cached per asset so every
+ * instance shares them.
  */
 
 export const MODEL_ACCEPT = ".glb,.gltf,.fbx";
-export const MAX_MODEL_BYTES = 80 * 1024 * 1024;
+export const MAX_MODEL_BYTES = 500 * 1024 * 1024;
 
 interface ParsedSource {
   scene: Object3D;
@@ -128,26 +130,29 @@ export function inPlaceClip(clip: AnimationClip): AnimationClip {
   return c;
 }
 
-function readDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result));
-    r.onerror = () => reject(new Error("Could not read the file."));
-    r.readAsDataURL(file);
-  });
-}
-
-async function fileToSource(file: File): Promise<ModelSource> {
+function fileToSource(file: File): ModelSource {
   const format = formatFromName(file.name);
   if (!format) throw new Error("Use a .glb, .gltf (single file) or .fbx file.");
-  if (file.size > MAX_MODEL_BYTES) throw new Error("File is larger than 80 MB.");
-  return { name: file.name, format, src: await readDataUrl(file) };
+  if (file.size > MAX_MODEL_BYTES) {
+    throw new Error(`File is larger than ${MAX_MODEL_BYTES / 1024 / 1024} MB.`);
+  }
+  return { name: file.name, format, src: URL.createObjectURL(file) };
+}
+
+/** Parse a freshly imported source; frees its object URL again if that fails. */
+async function parseImported(source: ModelSource): Promise<ParsedSource> {
+  try {
+    return await parseSource(source);
+  } catch (err) {
+    URL.revokeObjectURL(source.src);
+    throw err;
+  }
 }
 
 /** Read and analyse a model file: size it sensibly and list its animations. */
 export async function createModelAsset(file: File): Promise<ModelAsset> {
-  const source = await fileToSource(file);
-  const parsed = await parseSource(source);
+  const source = fileToSource(file);
+  const parsed = await parseImported(source);
   const box = new Box3().setFromObject(parsed.scene);
   const size = box.getSize(new Vector3());
   // Models exported in centimetres (Mixamo FBX etc.) come in ~100× too big.
@@ -184,10 +189,15 @@ export async function createUrlModelAsset(id: string, name: string, url: string,
 
 /** Add an animation-only file (e.g. a Mixamo "without skin" FBX) to a model. */
 export async function withAnimationFile(asset: ModelAsset, file: File): Promise<ModelAsset> {
-  const source = await fileToSource(file);
-  const sources = [...asset.sources, source];
-  const parsed = await Promise.all(sources.map(parseSource));
-  const clips = nameClips(parsed, sources).map((c) => c.info);
-  if (clips.length === asset.clips.length) throw new Error("That file has no animations.");
-  return { ...asset, sources, clips };
+  const source = fileToSource(file);
+  try {
+    const sources = [...asset.sources, source];
+    const parsed = await Promise.all(sources.map(parseSource));
+    const clips = nameClips(parsed, sources).map((c) => c.info);
+    if (clips.length === asset.clips.length) throw new Error("That file has no animations.");
+    return { ...asset, sources, clips };
+  } catch (err) {
+    URL.revokeObjectURL(source.src);
+    throw err;
+  }
 }

@@ -11,11 +11,12 @@ interface Range {
   span: number;
 }
 
-type DragMode = "move" | "resize";
+type DragMode = "move" | "resize" | "resize-left";
 
 /**
- * A draggable bar on the timeline: drag the body to move it, the right edge
- * to change its length. Reports whole frames.
+ * A draggable bar on the timeline: drag the body to move it, either edge to
+ * change its length (the left edge moves the start, the right edge the end).
+ * Reports whole frames.
  */
 function Bar({
   start,
@@ -47,7 +48,10 @@ function Bar({
     if (!d) return;
     const df = Math.round(((e.clientX - d.x) / d.width) * range.span);
     if (d.mode === "move") onChange(d.start + df, d.length);
-    else onChange(d.start, Math.max(1, d.length + df));
+    else if (d.mode === "resize-left") {
+      const shift = Math.min(df, d.length - 1); // keep at least 1 frame
+      onChange(d.start + shift, d.length - shift);
+    } else onChange(d.start, Math.max(1, d.length + df));
   };
   const end = () => (drag.current = null);
 
@@ -63,9 +67,15 @@ function Bar({
       onPointerMove={move}
       onPointerUp={end}
     >
+      <div
+        className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-ew-resize bg-white/25 hover:bg-white/50"
+        onPointerDown={(e) => begin(e, "resize-left")}
+        onPointerMove={move}
+        onPointerUp={end}
+      />
       <span className="pointer-events-none truncate">{children}</span>
       <div
-        className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-white/25 hover:bg-white/50"
+        className="absolute inset-y-0 right-0 z-10 w-1.5 cursor-ew-resize bg-white/25 hover:bg-white/50"
         onPointerDown={(e) => begin(e, "resize")}
         onPointerMove={move}
         onPointerUp={end}
@@ -119,7 +129,7 @@ export function TimelineTracks({ obj, range }: { obj: SceneObject; range: Range 
             length={obj.path.endFrame - obj.path.startFrame}
             range={range}
             className="bg-[#c0504d]/80"
-            title="Trajectory — drag to move, drag the right edge to change its duration"
+            title="Trajectory — drag to move, drag either edge to change its duration"
             onChange={(s, len) => obj.path && setPath(obj.id, { ...obj.path, startFrame: s, endFrame: s + len })}
           >
             Trajectory {obj.path.startFrame}–{obj.path.endFrame}
