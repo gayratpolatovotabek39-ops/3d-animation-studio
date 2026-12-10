@@ -54,7 +54,7 @@ export function RenderDialog() {
       } else {
         abort.current = new AbortController();
         startedAt.current = now();
-        await renderAnimation({
+        const soundtrack = await renderAnimation({
           size,
           quality,
           start,
@@ -66,7 +66,8 @@ export function RenderDialog() {
             setProgress({ done, total, eta });
           },
         });
-        if (!abort.current.signal.aborted) close(null);
+        if (soundtrack === "unsupported") setError("The video was saved WITHOUT sound: this browser can't encode audio. Use Chrome or Edge, or export the soundtrack as WAV (Properties → Audio).");
+        else if (!abort.current.signal.aborted) close(null);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Render failed.");

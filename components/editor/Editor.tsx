@@ -10,6 +10,7 @@ import { ViewportTools } from "@/components/viewport/ViewportTools";
 import { NodeEditor } from "@/components/nodes/NodeEditor";
 import { useEditorShortcuts } from "@/hooks/useEditorShortcuts";
 import { useProjectPersistence } from "@/hooks/useProjectPersistence";
+import { useAudioPlayback } from "@/hooks/useAudioPlayback";
 import { RenderDialog } from "@/components/render/RenderDialog";
 import { RigStudio } from "@/components/rig/RigStudio";
 import { useSelectedObject } from "@/hooks/useSelectedObject";
@@ -45,6 +46,7 @@ export function Editor() {
   const panels = useEditorStore((s) => s.panels);
   useEditorShortcuts();
   useProjectPersistence();
+  useAudioPlayback();
 
   const columns = [panels.library && "240px", "minmax(0,1fr)", panels.properties && "300px"]
     .filter(Boolean)
@@ -85,7 +87,7 @@ function StudioWorkspace({ panels, columns }: { panels: Record<PanelId, boolean>
       </div>
 
       {panels.timeline && (
-        <div className="h-44 shrink-0 border-t border-ed-border">
+        <div className="h-56 shrink-0 border-t border-ed-border">
           <Timeline />
         </div>
       )}

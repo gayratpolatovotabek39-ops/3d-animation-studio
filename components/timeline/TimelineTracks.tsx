@@ -8,14 +8,31 @@ import { boneKeyFrames } from "@/lib/animation/boneKeys";
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
-import type { SceneObject } from "@/types/scene";
+import type { ClipStrip, SceneObject } from "@/types/scene";
 
 interface Range {
   frameStart: number;
   span: number;
 }
 
-type DragMode = "move" | "resize";
+type DragMode = "move" | "start" | "end";
+
+/**
+ * New strip values after a drag. Trimming the LEFT edge also moves the clip's
+ * start offset, so the animation keeps its timing (like cutting video in an editor).
+ */
+function stripEdit(s: ClipStrip, startFrame: number, length: number, edge: DragMode, fps: number): Partial<ClipStrip> {
+  if (edge !== "start") return { startFrame, length };
+  let offset = (s.offset ?? 0) + ((startFrame - s.startFrame) / fps) * s.speed;
+  if (offset < 0 && !s.loop) {
+    // Can't start before the clip's first frame: keep the earliest possible start.
+    const earliest = s.startFrame - Math.floor(((s.offset ?? 0) / s.speed) * fps);
+    const end = s.startFrame + s.length;
+    return { startFrame: earliest, length: end - earliest, offset: 0 };
+  }
+  offset = Math.max(0, offset);
+  return { startFrame, length, offset: +offset.toFixed(4) };
+}
 
 /**
  * A draggable bar on the timeline: drag the body to move it, the right edge
@@ -37,7 +54,7 @@ function Bar({
   range: Range;
   className: string;
   title: string;
-  onChange: (start: number, length: number) => void;
+  onChange: (start: number, length: number, edge: DragMode) => void;
   /** Pressed: pick it on the timeline (Shift / Ctrl adds to the picked items). */
   onPick?: (add: boolean) => void;
   selected?: boolean;
@@ -56,8 +73,13 @@ function Bar({
     const d = drag.current;
     if (!d) return;
     const df = Math.round(((e.clientX - d.x) / d.width) * range.span);
-    if (d.mode === "move") onChange(d.start + df, d.length);
-    else onChange(d.start, Math.max(1, d.length + df));
+    if (d.mode === "move") onChange(Math.max(0, d.start + df), d.length, "move");
+    else if (d.mode === "start") {
+      // Left edge: the end stays put, the start moves.
+      const end = d.start + d.length;
+      const s = Math.min(end - 1, Math.max(0, d.start + df));
+      onChange(s, end - s, "start");
+    } else onChange(d.start, Math.max(1, d.length + df), "end");
   };
   const end = () => (drag.current = null);
 
@@ -77,8 +99,15 @@ function Bar({
     >
       <span className="pointer-events-none truncate">{children}</span>
       <div
-        className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-white/25 hover:bg-white/50"
-        onPointerDown={(e) => begin(e, "resize")}
+        className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-ew-resize bg-white/25 hover:bg-white/50"
+        title="Drag to trim the start (the end stays in place)"
+        onPointerDown={(e) => begin(e, "start")}
+        onPointerMove={move}
+        onPointerUp={end}
+      />
+      <div
+        className="absolute inset-y-0 right-0 z-10 w-1.5 cursor-ew-resize bg-white/25 hover:bg-white/50"
+        onPointerDown={(e) => begin(e, "end")}
         onPointerMove={move}
         onPointerUp={end}
       />
@@ -103,6 +132,7 @@ export function TimelineTracks({ obj, range }: { obj: SceneObject; range: Range 
   const setPath = useSceneStore((s) => s.setPath);
   const objects = useSceneStore((s) => s.objects);
   const motions = useAssetStore((s) => s.motions);
+  const fps = useEditorStore((s) => s.fps);
   const keys = obj.keyframes ?? [];
   const boneFrames = boneKeyFrames(obj);
   const pct = (f: number) => ((f - range.frameStart) / range.span) * 100;
@@ -171,7 +201,7 @@ export function TimelineTracks({ obj, range }: { obj: SceneObject; range: Range 
             length={obj.path.endFrame - obj.path.startFrame}
             range={range}
             className="bg-[#c0504d]/80"
-            title="Trajectory — drag to move, drag the right edge to change its duration. Click to pick, Ctrl+C / Ctrl+V to copy it"
+            title="Trajectory — drag to move, drag the left edge to start later, the right edge to arrive later. Click to pick, Ctrl+C / Ctrl+V to copy it"
             onChange={(s, len) => obj.path && setPath(obj.id, { ...obj.path, startFrame: s, endFrame: s + len })}
             onPick={(add) => pick({ kind: "path" }, add)}
             selected={mine && sel.path}
@@ -229,7 +259,7 @@ export function TimelineTracks({ obj, range }: { obj: SceneObject; range: Range 
               range={range}
               className="bg-[#3d7cc9]/85"
               title={`${clipLabel(s.clip, motions)}: frames ${s.startFrame}–${s.startFrame + s.length}`}
-              onChange={(startFrame, length) => updateStrip(obj.id, s.id, { startFrame, length })}
+              onChange={(startFrame, length, edge) => updateStrip(obj.id, s.id, stripEdit(s, startFrame, length, edge, fps))}
               onPick={(add) => pick({ kind: "strip", id: s.id }, add)}
               selected={mine && sel.strips.includes(s.id)}
             >

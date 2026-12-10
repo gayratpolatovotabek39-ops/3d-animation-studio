@@ -8,6 +8,7 @@ import { useSelectionStore } from "@/store/selectionStore";
 import { BloomRenderer } from "./bloom";
 import { getSceneCamera, renderState, tickEffects } from "./renderClock";
 import { WebmMuxer } from "./webmMuxer";
+import { encodeOpus, hasAudio, mixRange, SpatialRecorder } from "@/lib/audio/mixdown";
 
 /**
  * Final render / export. Frames are rendered from the active scene camera
@@ -148,6 +149,11 @@ async function enterRenderMode(): Promise<() => void> {
     useSelectionStore.getState().select(saved.selected);
     getThree?.().invalidate();
   };
+}
+
+/** The camera currently shown in the viewport (the listener for live 3D sound), if the viewport is up. */
+export function viewportCamera(): PerspectiveCamera | null {
+  return getThree ? (getThree().camera as PerspectiveCamera) : null;
 }
 
 /** The camera to render from: the scene's active camera, else the viewport view. */
@@ -291,8 +297,15 @@ export interface AnimationRenderOptions {
   signal: AbortSignal;
 }
 
-/** Render the frame range to a WebM video, frame by frame. */
-export async function renderAnimation({ size, quality, start, end, onProgress, signal }: AnimationRenderOptions) {
+/** What happened to the soundtrack of a rendered video. */
+export type SoundtrackResult = "none" | "added" | "unsupported";
+
+/**
+ * Render the frame range to a WebM video, frame by frame. When the project has
+ * sound (timeline clips or event sounds), the soundtrack is mixed offline from
+ * the same frames and added as an Opus track, so picture and sound stay in sync.
+ */
+export async function renderAnimation({ size, quality, start, end, onProgress, signal }: AnimationRenderOptions): Promise<SoundtrackResult> {
   if (!getThree) throw new Error("The viewport is not ready yet. Reload the page.");
   const ed = useEditorStore.getState();
   const fps = ed.fps;
@@ -304,6 +317,9 @@ export async function renderAnimation({ size, quality, start, end, onProgress, s
   const r = createFrameRenderer(size, quality);
   renderState.offline = true;
   let encoder: VideoEncoder | null = null;
+  const withSound = hasAudio(start, end, fps);
+  const spatial = withSound ? new SpatialRecorder() : null;
+  let soundtrack: SoundtrackResult = "none";
 
   try {
     const picked = await pickEncoder(r.width, r.height, fps, r.bitrate);
@@ -325,6 +341,7 @@ export async function renderAnimation({ size, quality, start, end, onProgress, s
       await settle(); // React applies keyframes, paths, cameras, model animation
       tickEffects((frame - 1) / fps); // light effects follow the timeline, not the clock
       r.draw();
+      spatial?.sample(frame, renderCamera()); // where 3D sounds are, as seen from the render camera
       const vf = new VideoFrame(r.canvas, { timestamp: Math.round(i * frameUs), duration: Math.round(frameUs) });
       encoder.encode(vf, { keyFrame: i % (fps * 2) === 0 });
       vf.close();
@@ -334,6 +351,10 @@ export async function renderAnimation({ size, quality, start, end, onProgress, s
     }
     await encoder.flush();
     if (failure) throw failure;
+    if (withSound && !signal.aborted) {
+      const mix = await mixRange(start, end, fps, renderCamera(), spatial ?? undefined);
+      soundtrack = (await encodeOpus(mix, (chunk, meta) => muxer.addAudioChunk(chunk, meta))) ? "added" : "unsupported";
+    }
     if (!signal.aborted) saveBlob(muxer.finalize((total / fps) * 1000), `${baseName()}.webm`);
   } finally {
     if (encoder && encoder.state !== "closed") encoder.close();
@@ -342,4 +363,5 @@ export async function renderAnimation({ size, quality, start, end, onProgress, s
     useEditorStore.getState().setFrame(startFrame);
     restore();
   }
+  return soundtrack;
 }

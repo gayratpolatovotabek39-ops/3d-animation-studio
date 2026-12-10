@@ -175,6 +175,16 @@ export function AnimationTab({ obj }: { obj: ModelObject }) {
               precision={2}
               onChange={(speed) => updateStrip(obj.id, s.id, { speed })}
             />
+            <NumberField
+              label="Offset"
+              labelWidthClass="w-12"
+              value={s.offset ?? 0}
+              min={0}
+              step={0.01}
+              precision={2}
+              suffix=" s"
+              onChange={(offset) => updateStrip(obj.id, s.id, { offset: Math.max(0, offset) })}
+            />
             <div className="flex gap-3">
               <Checkbox label="Loop" checked={s.loop} onChange={(loop) => updateStrip(obj.id, s.id, { loop })} />
               <Checkbox label="In place" checked={s.inPlace} onChange={(inPlace) => updateStrip(obj.id, s.id, { inPlace })} />

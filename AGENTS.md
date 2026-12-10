@@ -51,7 +51,13 @@ Any AI (Claude, Cursor, Copilot, Codex…) can work on this project. Read `CLAUD
 - `components/properties/` — right panel tabs (Object, Material, Light, Camera, Animation, World).
 - `components/timeline/` — keyframes, strips, trajectory bars.
 - `lib/editorActions.ts` — add/duplicate/delete objects, animation strips.
-- `lib/render/` — offline frame-by-frame render + WebM muxer. `lib/project.ts` — save/open.
+- `lib/render/` — offline frame-by-frame render + WebM muxer (VP9 video + Opus soundtrack). `lib/project.ts` — save/open.
+- Audio (Phase 6): `types/audio.ts` (clips, imported sounds, event rules, mixer), `store/audioStore.ts`, `lib/audio/` —
+  `library.ts` + `synth.ts` (built-in sounds synthesised in the browser, no files), `buffers.ts` (cache/decoding/peaks),
+  `engine.ts` (live playback synced to the playhead), `events.ts` (sound events computed from animation data),
+  `spatial.ts` (3D gain/pan from the camera), `mixdown.ts` (offline mix, WAV, Opus), `actions.ts`.
+  UI: `components/timeline/AudioTracks.tsx`, `components/properties/AudioTab.tsx`, `hooks/useAudioPlayback.ts`.
+- `components/timeline/TimelineBar.tsx` — shared draggable bar: move, trim the left edge (end stays), trim the right edge.
 - `lib/materials/` (presets, PBR library), `lib/models/` (model loader, tree library).
 - `public/textures/pbr/`, `public/models/trees/` — bundled assets (1K, kept small for weak PCs).
 

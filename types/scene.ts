@@ -491,6 +491,8 @@ export interface ClipStrip {
   speed: number;
   /** Remove the root bone's horizontal motion (use with trajectories). */
   inPlace: boolean;
+  /** Seconds into the clip where the strip starts (grows when the strip's left edge is trimmed). */
+  offset?: number;
 }
 
 /** Cloth on a model's parts: sways in the wind and swings when it moves (lib/effects/cloth.ts). */

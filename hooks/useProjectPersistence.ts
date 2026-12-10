@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { applyProject, autosave, loadAutosave, newProject, openProjectFile, saveProject } from "@/lib/project";
 import { useAssetStore } from "@/store/assetStore";
+import { useAudioStore } from "@/store/audioStore";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
 
@@ -47,6 +48,9 @@ export function useProjectPersistence() {
     const unsubs = [
       useSceneStore.subscribe(schedule),
       useAssetStore.subscribe(schedule),
+      useAudioStore.subscribe((s, prev) => {
+        if (s.clips !== prev.clips || s.sounds !== prev.sounds || s.rules !== prev.rules || s.mix !== prev.mix) schedule();
+      }),
       useEditorStore.subscribe((s, prev) => {
         if (s.frameStart !== prev.frameStart || s.frameEnd !== prev.frameEnd || s.projectName !== prev.projectName) schedule();
       }),

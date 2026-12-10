@@ -1,6 +1,8 @@
 import { clearHistory } from "@/lib/history";
 import { upgradeLibraryAssets } from "@/lib/models/upgradeAssets";
 import { useAssetStore } from "@/store/assetStore";
+import { audioSnapshot, useAudioStore } from "@/store/audioStore";
+import type { AudioProject } from "@/types/audio";
 import { useEditorStore } from "@/store/editorStore";
 import { createDefaultScene, useSceneStore } from "@/store/sceneStore";
 import { useSelectionStore } from "@/store/selectionStore";
@@ -24,6 +26,8 @@ export interface ProjectFile {
   scene: { objects: Record<string, SceneObject>; order: string[]; world: WorldSettings };
   timeline: { frameStart: number; frameEnd: number; fps: number };
   assets: { textures: TextureAsset[]; models: ModelAsset[]; motions?: MotionAsset[] };
+  /** Sound clips, imported sounds, event sounds and the mixer (optional: older files have none). */
+  audio?: AudioProject;
 }
 
 export function serializeProject(): ProjectFile {
@@ -42,6 +46,7 @@ export function serializeProject(): ProjectFile {
       models: Object.values(models),
       motions: Object.values(motions),
     },
+    audio: audioSnapshot(),
   };
 }
 
@@ -67,6 +72,7 @@ export function applyProject(data: unknown) {
     order: p.scene.order.filter((id) => p.scene!.objects[id]),
     world: { ...def.world, ...p.scene.world, fog: { ...def.world.fog, ...p.scene.world?.fog } },
   });
+  useAudioStore.getState().loadAudio(p.audio);
   const t = p.timeline;
   if (t) {
     useEditorStore.setState({ fps: t.fps || 24 });
@@ -84,6 +90,7 @@ export function newProject() {
   useSelectionStore.getState().select(null);
   useAssetStore.getState().loadAssets([], []);
   useSceneStore.getState().loadScene(createDefaultScene());
+  useAudioStore.getState().loadAudio(undefined);
   useEditorStore.setState({ fps: 24 });
   ed.setFrameRange(1, 250);
   ed.setFrame(1);
