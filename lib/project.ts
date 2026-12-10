@@ -6,6 +6,7 @@ import type { AudioProject } from "@/types/audio";
 import { useEditorStore } from "@/store/editorStore";
 import { createDefaultScene, useSceneStore } from "@/store/sceneStore";
 import { useSelectionStore } from "@/store/selectionStore";
+import { dataUrlJsonParts, LARGE_PROJECT_BYTES, readLargeProjectFile } from "@/lib/projectBlobs";
 import type { ModelAsset, MotionAsset, SceneObject, TextureAsset, WorldSettings } from "@/types/scene";
 
 /**
@@ -112,8 +113,32 @@ let fileHandle: SaveHandle | null = null;
 
 const safeName = (name: string) => name.replace(/[\\/:*?"<>|]+/g, "_").trim() || "project";
 
-function toBlob() {
-  return new Blob([JSON.stringify(serializeProject())], { type: "application/json" });
+/** Placeholder for an in-memory (blob:) model while the project JSON is written. */
+const slot = (i: number) => `__BLOB_${i}__`;
+
+/**
+ * The project file. Models imported this session live in memory as blob: URLs;
+ * they are embedded as base64 data URLs, written piece by piece so even a
+ * 500 MB model never has to exist as one giant string.
+ */
+async function toBlob() {
+  const project = serializeProject();
+  const blobUrls: string[] = [];
+  project.assets.models = project.assets.models.map((m) => ({
+    ...m,
+    sources: m.sources.map((src) => {
+      if (!src.src.startsWith("blob:")) return src;
+      blobUrls.push(src.src);
+      return { ...src, src: slot(blobUrls.length - 1) };
+    }),
+  }));
+  const pieces = JSON.stringify(project).split(/"(__BLOB_\d+__)"/);
+  const parts: BlobPart[] = [];
+  for (let i = 0; i < pieces.length; i++) {
+    if (i % 2 === 0) parts.push(pieces[i]);
+    else parts.push(...(await dataUrlJsonParts(await (await fetch(blobUrls[Number(/\d+/.exec(pieces[i])![0])])).blob())));
+  }
+  return new Blob(parts, { type: "application/json" });
 }
 
 function download(blob: Blob, fileName: string) {
@@ -127,7 +152,7 @@ function download(blob: Blob, fileName: string) {
 export async function saveProject(saveAs = false) {
   const picker = (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
   const name = safeName(useEditorStore.getState().projectName);
-  if (!picker) return download(toBlob(), `${name}${PROJECT_EXT}`);
+  if (!picker) return download(await toBlob(), `${name}${PROJECT_EXT}`);
 
   try {
     if (!fileHandle || saveAs) {
@@ -138,7 +163,7 @@ export async function saveProject(saveAs = false) {
       useEditorStore.getState().setProjectName(fileHandle.name.replace(/(\.studio)?\.json$/i, ""));
     }
     const w = await fileHandle.createWritable();
-    await w.write(toBlob());
+    await w.write(await toBlob());
     await w.close();
   } catch (err) {
     if ((err as DOMException)?.name !== "AbortError") throw err; // user cancelled the dialog
@@ -153,7 +178,7 @@ export function openProjectFile(): Promise<boolean> {
       const file = input.files?.[0];
       if (!file) return resolve(false);
       try {
-        applyProject(JSON.parse(await file.text()));
+        applyProject(file.size > LARGE_PROJECT_BYTES ? await readLargeProjectFile(file) : JSON.parse(await file.text()));
         fileHandle = null;
         resolve(true);
       } catch (err) {
@@ -166,35 +191,100 @@ export function openProjectFile(): Promise<boolean> {
 
 // ---------- autosave (IndexedDB: has room for models, unlike localStorage) ----------
 
-const DB = "studio-autosave", STORE = "projects", KEY = "last";
+const DB = "studio-autosave", STORE = "projects", KEY = "last", BLOBS = "blobs";
+const IDB_PREFIX = "idb:";
+
+/** blob: URL of a model file → its key in the BLOBS store, so it is written only once. */
+const savedBlobKeys = new Map<string, string>();
 
 function db(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+    const req = indexedDB.open(DB, 2);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE);
+      if (!req.result.objectStoreNames.contains(BLOBS)) req.result.createObjectStore(BLOBS);
+    };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 }
 
-export async function autosave() {
-  const d = await db();
-  await new Promise<void>((resolve, reject) => {
-    const tx = d.transaction(STORE, "readwrite");
-    tx.objectStore(STORE).put(serializeProject(), KEY);
+const done = (tx: IDBTransaction) =>
+  new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
-  d.close();
+
+export async function autosave() {
+  const project = serializeProject();
+  // Model files are stored as Blobs in their own store (written once, not on every edit).
+  const fresh: { key: string; blob: Blob }[] = [];
+  const keep = new Set<string>();
+  for (const m of project.assets.models) {
+    m.sources = await Promise.all(
+      m.sources.map(async (source) => {
+        if (!source.src.startsWith("blob:")) return source;
+        let key = savedBlobKeys.get(source.src);
+        if (!key) {
+          key = crypto.randomUUID();
+          fresh.push({ key, blob: await (await fetch(source.src)).blob() });
+          savedBlobKeys.set(source.src, key);
+        }
+        keep.add(key);
+        return { ...source, src: IDB_PREFIX + key };
+      }),
+    );
+  }
+
+  const d = await db();
+  try {
+    const tx = d.transaction([STORE, BLOBS], "readwrite");
+    const blobs = tx.objectStore(BLOBS);
+    for (const f of fresh) blobs.put(f.blob, f.key);
+    tx.objectStore(STORE).put(project, KEY);
+    // Drop model files no longer used by the project.
+    blobs.getAllKeys().onsuccess = (e) => {
+      for (const k of (e.target as IDBRequest<IDBValidKey[]>).result) if (!keep.has(String(k))) blobs.delete(k);
+    };
+    await done(tx);
+  } catch (err) {
+    for (const f of fresh) for (const [url, key] of savedBlobKeys) if (key === f.key) savedBlobKeys.delete(url);
+    throw err;
+  } finally {
+    d.close();
+  }
 }
 
 export async function loadAutosave(): Promise<ProjectFile | null> {
   const d = await db();
-  const result = await new Promise<ProjectFile | null>((resolve, reject) => {
-    const req = d.transaction(STORE).objectStore(STORE).get(KEY);
-    req.onsuccess = () => resolve((req.result as ProjectFile) ?? null);
-    req.onerror = () => reject(req.error);
-  });
-  d.close();
-  return result;
+  try {
+    const project = await new Promise<ProjectFile | null>((resolve, reject) => {
+      const req = d.transaction(STORE).objectStore(STORE).get(KEY);
+      req.onsuccess = () => resolve((req.result as ProjectFile) ?? null);
+      req.onerror = () => reject(req.error);
+    });
+    if (!project) return null;
+    // Turn stored model files back into object URLs.
+    for (const m of project.assets?.models ?? []) {
+      m.sources = await Promise.all(
+        m.sources.map(async (source) => {
+          if (!source.src.startsWith(IDB_PREFIX)) return source;
+          const key = source.src.slice(IDB_PREFIX.length);
+          const blob = await new Promise<Blob | undefined>((resolve, reject) => {
+            const req = d.transaction(BLOBS).objectStore(BLOBS).get(key);
+            req.onsuccess = () => resolve(req.result as Blob | undefined);
+            req.onerror = () => reject(req.error);
+          });
+          if (!blob) throw new Error("A saved model file is missing.");
+          const url = URL.createObjectURL(blob);
+          savedBlobKeys.set(url, key);
+          return { ...source, src: url };
+        }),
+      );
+    }
+    return project;
+  } finally {
+    d.close();
+  }
 }
