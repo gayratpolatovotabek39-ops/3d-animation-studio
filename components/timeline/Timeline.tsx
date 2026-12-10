@@ -7,6 +7,7 @@ import { useSelectedObject } from "@/hooks/useSelectedObject";
 import { deleteKeyframe, insertKeyframe } from "@/lib/editorActions";
 import { useEditorStore } from "@/store/editorStore";
 import { TimelineTracks } from "./TimelineTracks";
+import { AudioTracks } from "./AudioTracks";
 
 const LABEL_STEP = 10;
 
@@ -34,8 +35,8 @@ function FrameInput({ label, value, onCommit }: { label: string; value: number; 
 }
 
 /**
- * Bottom timeline: frame ruler with a draggable playhead.
- * Playback, tracks and keyframes are added in Phase 6.
+ * Bottom timeline: frame ruler with a draggable playhead, the selected
+ * object's animation tracks and the audio lanes.
  */
 export function Timeline() {
   const currentFrame = useEditorStore((s) => s.currentFrame);
@@ -157,20 +158,19 @@ export function Timeline() {
           ))}
         </div>
 
-        {/* Track area (keyframes in Phase 6) */}
+        {/* Track area: object animation + audio lanes */}
         <div className="relative flex-1">
           {ticks.map((f) => (
             <div key={f} className="absolute inset-y-0 w-px bg-white/[0.03]" style={{ left: `${toPercent(f)}%` }} />
           ))}
-          {!selected ? (
-            <div className="absolute inset-0 flex items-center justify-center text-[10px] text-ed-muted/70">
-              Select an object to see its keyframes
-            </div>
-          ) : (
-            <div className="absolute inset-0 overflow-y-auto">
+          <div className="absolute inset-0 overflow-y-auto">
+            {selected ? (
               <TimelineTracks obj={selected} range={{ frameStart, span }} />
-            </div>
-          )}
+            ) : (
+              <div className="h-6 pl-1 text-[9px] leading-6 text-ed-muted/70">Select an object to see its keyframes</div>
+            )}
+            <AudioTracks range={{ frameStart, span }} />
+          </div>
         </div>
 
         {/* Playhead spans ruler + tracks */}

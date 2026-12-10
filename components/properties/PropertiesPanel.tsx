@@ -1,8 +1,10 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Box, Circle, Film, Globe, Lightbulb, SlidersHorizontal, Video, type LucideIcon } from "lucide-react";
+import { Box, Circle, Film, Globe, Lightbulb, SlidersHorizontal, Video, Volume2, type LucideIcon } from "lucide-react";
 import { CameraTab } from "./CameraTab";
+import { AudioTab } from "./AudioTab";
+import { useAudioStore } from "@/store/audioStore";
 import { AnimationTab } from "./AnimationTab";
 import { Panel } from "@/components/ui/Panel";
 import { useSelectedObject } from "@/hooks/useSelectedObject";
@@ -12,7 +14,7 @@ import { MaterialTab } from "./MaterialTab";
 import { ObjectTab } from "./ObjectTab";
 import { WorldTab } from "./WorldTab";
 
-type TabId = "object" | "material" | "light" | "animation" | "camera" | "world";
+type TabId = "object" | "material" | "light" | "animation" | "camera" | "audio" | "world";
 
 interface TabDef {
   id: TabId;
@@ -22,7 +24,7 @@ interface TabDef {
   render: () => ReactNode;
 }
 
-/** Tabs available for the current selection (World is always there, like Blender). */
+/** Tabs available for the current selection (Audio and World are always there). */
 function getTabs(obj: SceneObject | undefined): TabDef[] {
   const tabs: TabDef[] = [];
   if (obj) {
@@ -68,6 +70,7 @@ function getTabs(obj: SceneObject | undefined): TabDef[] {
       });
     }
   }
+  tabs.push({ id: "audio", label: "Audio", icon: Volume2, className: "text-[#5fc9a8]", render: () => <AudioTab /> });
   tabs.push({ id: "world", label: "World", icon: Globe, className: "text-[#e05555]", render: () => <WorldTab /> });
   return tabs;
 }
@@ -76,6 +79,13 @@ function getTabs(obj: SceneObject | undefined): TabDef[] {
 export function PropertiesPanel() {
   const obj = useSelectedObject();
   const [preferred, setPreferred] = useState<TabId>("object");
+  // Picking a sound clip on the timeline opens the Audio tab.
+  const focusTick = useAudioStore((s) => s.focusTick);
+  const [seenTick, setSeenTick] = useState(focusTick);
+  if (focusTick !== seenTick) {
+    setSeenTick(focusTick);
+    setPreferred("audio");
+  }
   const tabs = getTabs(obj);
   // Keep the user's last choice when it exists for this selection; otherwise fall back to the first tab.
   const active = tabs.find((t) => t.id === preferred) ?? tabs[0];

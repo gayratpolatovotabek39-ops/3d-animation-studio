@@ -12,7 +12,7 @@ export interface StripPose {
 
 function stripTime(strip: ClipStrip, frame: number, fps: number, duration: number) {
   const local = Math.min(Math.max(frame - strip.startFrame, 0), strip.length);
-  const t = (local / fps) * strip.speed;
+  const t = (strip.offset ?? 0) + (local / fps) * strip.speed;
   if (duration <= 0) return 0;
   return strip.loop ? t % duration : Math.min(t, duration);
 }

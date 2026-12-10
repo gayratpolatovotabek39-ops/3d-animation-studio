@@ -1,77 +1,32 @@
 "use client";
 
-import { useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { updateStrip } from "@/lib/editorActions";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
-import type { SceneObject } from "@/types/scene";
+import type { ClipStrip, SceneObject } from "@/types/scene";
+import { TimelineBar as Bar, type BarEdge } from "./TimelineBar";
 
 interface Range {
   frameStart: number;
   span: number;
 }
 
-type DragMode = "move" | "resize";
-
 /**
- * A draggable bar on the timeline: drag the body to move it, the right edge
- * to change its length. Reports whole frames.
+ * New strip values after a drag. Trimming the LEFT edge also moves the clip's
+ * start offset, so the animation keeps its timing (like cutting video in an editor).
  */
-function Bar({
-  start,
-  length,
-  range,
-  className,
-  title,
-  onChange,
-  children,
-}: {
-  start: number;
-  length: number;
-  range: Range;
-  className: string;
-  title: string;
-  onChange: (start: number, length: number) => void;
-  children: ReactNode;
-}) {
-  const drag = useRef<{ mode: DragMode; x: number; start: number; length: number; width: number } | null>(null);
-
-  const begin = (e: ReactPointerEvent<HTMLDivElement>, mode: DragMode) => {
-    e.stopPropagation();
-    const track = e.currentTarget.closest("[data-track]") as HTMLElement | null;
-    drag.current = { mode, x: e.clientX, start, length, width: track?.clientWidth ?? 1 };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-  const move = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const d = drag.current;
-    if (!d) return;
-    const df = Math.round(((e.clientX - d.x) / d.width) * range.span);
-    if (d.mode === "move") onChange(d.start + df, d.length);
-    else onChange(d.start, Math.max(1, d.length + df));
-  };
-  const end = () => (drag.current = null);
-
-  const left = ((start - range.frameStart) / range.span) * 100;
-  const width = (length / range.span) * 100;
-
-  return (
-    <div
-      title={title}
-      className={`absolute inset-y-0.5 flex cursor-grab items-center overflow-hidden rounded-sm border border-black/40 px-1 text-[9px] text-white active:cursor-grabbing ${className}`}
-      style={{ left: `${left}%`, width: `${width}%` }}
-      onPointerDown={(e) => begin(e, "move")}
-      onPointerMove={move}
-      onPointerUp={end}
-    >
-      <span className="pointer-events-none truncate">{children}</span>
-      <div
-        className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-white/25 hover:bg-white/50"
-        onPointerDown={(e) => begin(e, "resize")}
-        onPointerMove={move}
-        onPointerUp={end}
-      />
-    </div>
-  );
+function stripEdit(s: ClipStrip, startFrame: number, length: number, edge: BarEdge, fps: number): Partial<ClipStrip> {
+  if (edge !== "start") return { startFrame, length };
+  let offset = (s.offset ?? 0) + ((startFrame - s.startFrame) / fps) * s.speed;
+  if (offset < 0 && !s.loop) {
+    // Can't start before the clip's first frame: keep the earliest possible start.
+    const earliest = s.startFrame - Math.floor(((s.offset ?? 0) / s.speed) * fps);
+    const end = s.startFrame + s.length;
+    return { startFrame: earliest, length: end - earliest, offset: 0 };
+  }
+  offset = Math.max(0, offset);
+  return { startFrame, length, offset: +offset.toFixed(4) };
 }
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -90,6 +45,7 @@ export function TimelineTracks({ obj, range }: { obj: SceneObject; range: Range 
   const setFrame = useEditorStore((s) => s.setFrame);
   const setPath = useSceneStore((s) => s.setPath);
   const objects = useSceneStore((s) => s.objects);
+  const fps = useEditorStore((s) => s.fps);
   const keys = obj.keyframes ?? [];
   const pct = (f: number) => ((f - range.frameStart) / range.span) * 100;
 
@@ -119,7 +75,7 @@ export function TimelineTracks({ obj, range }: { obj: SceneObject; range: Range 
             length={obj.path.endFrame - obj.path.startFrame}
             range={range}
             className="bg-[#c0504d]/80"
-            title="Trajectory — drag to move, drag the right edge to change its duration"
+            title="Trajectory — drag to move; drag the left edge to start later (still arrives at the same frame), the right edge to arrive later"
             onChange={(s, len) => obj.path && setPath(obj.id, { ...obj.path, startFrame: s, endFrame: s + len })}
           >
             Trajectory {obj.path.startFrame}–{obj.path.endFrame}
@@ -174,8 +130,8 @@ export function TimelineTracks({ obj, range }: { obj: SceneObject; range: Range 
               length={s.length}
               range={range}
               className="bg-[#3d7cc9]/85"
-              title={`${s.clip}: frames ${s.startFrame}–${s.startFrame + s.length}`}
-              onChange={(startFrame, length) => updateStrip(obj.id, s.id, { startFrame, length })}
+              title={`${s.clip}: frames ${s.startFrame}–${s.startFrame + s.length}. Drag to move; drag either edge to trim.`}
+              onChange={(startFrame, length, edge) => updateStrip(obj.id, s.id, stripEdit(s, startFrame, length, edge, fps))}
             >
               {s.clip}
               {s.loop ? " ⟳" : ""}
