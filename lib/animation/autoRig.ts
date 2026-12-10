@@ -11,6 +11,7 @@ import {
   type Object3D,
 } from "three";
 import type { Vec3 } from "@/types/scene";
+import { heatWeights } from "./heatWeights";
 
 /**
  * Auto-rig: give a static (unskinned) humanoid model a skeleton so Motion
@@ -110,6 +111,69 @@ const BONES: [string, JointId, string | null, JointId | null, number][] = [
   ["mixamorigRightToeBase", "toeR", "mixamorigRightFoot", null, 0.03],
 ];
 
+/** The bone list (name, start joint, parent, end joint, thickness), for the bone studio. */
+export const RIG_BONES = BONES;
+
+/**
+ * A weight-paint brush dab (Blender Weight Paint), stored with the model so the
+ * auto-rig repeats it: in the model file's own space (like the joints).
+ * s > 0 adds weight to the bone, s < 0 takes it away.
+ */
+export interface RigPaintStroke {
+  bone: string;
+  p: Vec3;
+  r: number;
+  s: number;
+}
+
+/** Short stable text for cache keys (changes when the paint changes). */
+export const paintKey = (p: RigPaintStroke[] | null | undefined) =>
+  p && p.length ? `${p.length}:${p[p.length - 1].p.map((v) => v.toFixed(3)).join(",")}:${p.reduce((a, x) => a + x.s * 1000 + x.r, 0).toFixed(2)}` : "";
+
+/**
+ * Apply brush dabs to skin weights (4 per vertex): the painted bone gains or
+ * loses weight with a soft falloff, the other bones share the rest. `pos` is in
+ * the same space as the dabs. Returns the vertices that changed.
+ */
+export function paintRigWeights(
+  pos: { count: number; getX(i: number): number; getY(i: number): number; getZ(i: number): number },
+  idx: { [i: number]: number },
+  wts: { [i: number]: number },
+  strokes: RigPaintStroke[],
+  boneIndex: (name: string) => number,
+): number[] {
+  const changed: number[] = [];
+  for (const st of strokes) {
+    const b = boneIndex(st.bone);
+    if (b < 0 || st.r <= 0) continue;
+    const r2 = st.r * st.r;
+    for (let i = 0; i < pos.count; i++) {
+      const dx = pos.getX(i) - st.p[0], dy = pos.getY(i) - st.p[1], dz = pos.getZ(i) - st.p[2];
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > r2) continue;
+      const f = (1 - d2 / r2) ** 2, amt = st.s * f, o = i * 4;
+      let k = -1;
+      for (let j = 0; j < 4; j++) if (idx[o + j] === b && wts[o + j] > 0) k = j;
+      if (k < 0) {
+        if (amt <= 0) continue;
+        k = 0;
+        for (let j = 1; j < 4; j++) if (wts[o + j] < wts[o + k]) k = j;
+        idx[o + k] = b;
+        wts[o + k] = 0;
+      }
+      const nw = Math.max(0, Math.min(1, wts[o + k] + amt));
+      let rest = 0;
+      for (let j = 0; j < 4; j++) if (j !== k) rest += wts[o + j];
+      if (rest > 1e-6) {
+        for (let j = 0; j < 4; j++) if (j !== k) wts[o + j] *= (1 - nw) / rest;
+        wts[o + k] = nw;
+      } else wts[o + k] = 1; // nothing else holds this vertex: it stays fully on the bone
+      changed.push(i);
+    }
+  }
+  return changed;
+}
+
 /** Lines between joints, for drawing the skeleton in the editor. */
 export const RIG_LINES: [JointId, JointId][] = BONES.flatMap(([, from, , to]) =>
   to ? [[from, to] as [JointId, JointId]] : [],
@@ -203,11 +267,11 @@ export function estimateJoints(root: Object3D): RigJoints {
   };
 
   /** Middle of one leg (side +1: left) between two heights. */
-  const legAt = (side: 1 | -1, f0: number, f1: number) => {
+  const legAt = (side: 1 | -1, f0: number, f1: number, maxDx = 0.25 * H) => {
     const xs: number[] = [], zs: number[] = [];
     for (let i = 0; i < pts.length; i += 3) {
       const dx = (pts[i] - cx) * side;
-      if (pts[i + 1] > y(f0) && pts[i + 1] < y(f1) && dx > 0.01 * H && dx < 0.25 * H) {
+      if (pts[i + 1] > y(f0) && pts[i + 1] < y(f1) && dx > 0.01 * H && dx < maxDx) {
         xs.push(pts[i]);
         zs.push(pts[i + 2]);
       }
@@ -226,6 +290,15 @@ export function estimateJoints(root: Object3D): RigJoints {
   J.head = [cx, y(0.88), zHead];
   J.headTop = [cx, y(1), zHead];
 
+  // Feet first: near the ground only the legs reach (long hanging arms don't).
+  const feet = { 1: legAt(1, 0.03, 0.1), [-1]: legAt(-1, 0.03, 0.1) } as Record<1 | -1, readonly [number, number]>;
+  const legDx = Math.max(0.03 * H, Math.min(0.14 * H, (Math.abs(feet[1][0] - cx) + Math.abs(feet[-1][0] - cx)) / 2));
+  // Legs apart (a gap at the crotch, no dress): arms may hang lower than the hips.
+  let centre = 0;
+  for (let i = 0; i < pts.length; i += 3)
+    if (pts[i + 1] > y(0.12) && pts[i + 1] < y(0.3) && Math.abs(pts[i] - cx) < 0.02 * H) centre++;
+  const legsApart = centre < Math.max(5, (pts.length / 3) * 0.002);
+
   for (const side of [1, -1] as const) {
     const s = side === 1 ? "L" : "R";
     const shoulder: Vec3 = [cx + side * 0.03 * H, y(0.81), zChest];
@@ -234,15 +307,17 @@ export function estimateJoints(root: Object3D): RigJoints {
     let best = -1, tip: Vec3 = [arm[0], y(0.4), arm[2]];
     for (let i = 0; i < pts.length; i += 3) {
       const dx = (pts[i] - cx) * side;
-      if (dx < 0.08 * H || pts[i + 1] < y(0.3)) continue;
+      if (dx < 0.08 * H) continue;
+      // Below the hips only points clearly outside the legs (a long, hanging arm).
+      if (pts[i + 1] < y(0.3) && !(legsApart && pts[i + 1] > y(0.04) && dx > Math.max(legDx * 1.6, legDx + 0.05 * H))) continue;
       const d = Math.hypot(pts[i] - arm[0], pts[i + 1] - arm[1], pts[i + 2] - arm[2]);
-      if (d > best && d < 0.48 * H) {
+      if (d > best && d < 0.7 * H) {
         best = d;
         tip = [pts[i], pts[i + 1], pts[i + 2]];
       }
     }
     const reach = new Vector3(...tip).sub(new Vector3(...arm));
-    const len = Math.min(reach.length(), 0.42 * H);
+    const len = Math.min(reach.length(), 0.66 * H);
     if (len < 0.15 * H) reach.set(side * 0.06, -1, 0).normalize().multiplyScalar(0.36 * H);
     else reach.setLength(len * 0.86); // the wrist sits a bit before the fingertips
     const hand = new Vector3(...arm).add(reach);
@@ -250,12 +325,24 @@ export function estimateJoints(root: Object3D): RigJoints {
     const elbow = new Vector3(...arm).lerp(hand, 0.5).add(new Vector3(0, 0, -0.015 * H));
     J[`shoulder${s}`] = shoulder;
     J[`arm${s}`] = arm;
+    // Depth of elbow and wrist: the middle of the arm there (arms often hang in front of or behind the body).
+    const armZ = (p: Vector3) => {
+      const zs: number[] = [];
+      for (let i = 0; i < pts.length; i += 3)
+        if (Math.abs(pts[i] - p.x) < 0.035 * H && Math.abs(pts[i + 1] - p.y) < 0.035 * H) zs.push(pts[i + 2]);
+      if (zs.length < 4) return p.z;
+      zs.sort((a, b) => a - b);
+      return (zs[Math.floor(zs.length * 0.1)] + zs[Math.floor(zs.length * 0.9)]) / 2;
+    };
+    elbow.z = armZ(elbow);
+    hand.z = armZ(hand);
     J[`elbow${s}`] = elbow.toArray() as Vec3;
     J[`hand${s}`] = hand.toArray() as Vec3;
 
-    const [kx, kz] = legAt(side, 0.2, 0.34);
-    const [fx, fz] = legAt(side, 0.03, 0.1);
-    J[`leg${s}`] = [cx + side * 0.055 * H, y(0.5), zHips];
+    // Knee: only points within the leg's own column (not a hand hanging beside it).
+    const [fx, fz] = feet[side];
+    const [kx, kz] = legAt(side, 0.2, 0.34, legDx * 1.35 + 0.02 * H);
+    J[`leg${s}`] = [cx + side * Math.max(0.035 * H, Math.min(0.1 * H, legDx * 0.9)), y(0.5), zHips];
     J[`knee${s}`] = [kx, y(0.27), kz + 0.01 * H];
     J[`foot${s}`] = [fx, y(0.045), fz - 0.01 * H];
     J[`toe${s}`] = [fx, y(0.01), fz + 0.07 * H];
@@ -439,8 +526,8 @@ const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
  * Like {@link applyAutoRig}, but works mesh by mesh with pauses, so adding a
  * big statue (90k triangles) doesn't freeze the editor for a second.
  */
-export async function applyAutoRigAsync(root: Object3D, joints: RigJoints): Promise<boolean> {
-  const steps = autoRigSteps(root, joints);
+export async function applyAutoRigAsync(root: Object3D, joints: RigJoints, paint?: RigPaintStroke[]): Promise<boolean> {
+  const steps = autoRigSteps(root, joints, paint);
   let r = steps.next();
   while (!r.done) {
     await breathe();
@@ -449,15 +536,15 @@ export async function applyAutoRigAsync(root: Object3D, joints: RigJoints): Prom
   return r.value;
 }
 
-export function applyAutoRig(root: Object3D, joints: RigJoints): boolean {
-  const steps = autoRigSteps(root, joints);
+export function applyAutoRig(root: Object3D, joints: RigJoints, paint?: RigPaintStroke[]): boolean {
+  const steps = autoRigSteps(root, joints, paint);
   let r = steps.next();
   while (!r.done) r = steps.next();
   return r.value;
 }
 
 /** The auto-rig as steps: it pauses (yields) after each mesh and after each heavy pass. */
-function* autoRigSteps(root: Object3D, joints: RigJoints): Generator<void, boolean> {
+function* autoRigSteps(root: Object3D, joints: RigJoints, paint?: RigPaintStroke[]): Generator<void, boolean> {
   if (hasOwnSkeleton(root)) return false;
   root.updateWorldMatrix(true, true);
   const inv = new Matrix4().copy(root.matrixWorld).invert();
@@ -486,9 +573,19 @@ function* autoRigSteps(root: Object3D, joints: RigJoints): Generator<void, boole
 
   // Weighting segments: start joint → end joint (or a point for end bones).
   // Spine1 shares its joint with Spine2, which takes the upper chest.
+  // End bones (hand, toes) have no joint after them: they get a length along
+  // the limb, so long fingers or claws stay with the hand instead of jumping
+  // to the shin they hang beside.
+  const tipOf = (at: JointId): Vector3 => {
+    const p = new Vector3(...joints[at]);
+    const parentJoint = BONES.find((x) => x[3] === at)?.[1];
+    if (!parentJoint) return p;
+    const d = p.clone().sub(new Vector3(...joints[parentJoint]));
+    return p.addScaledVector(d, 0.75);
+  };
   const segs = BONES.flatMap(([, at, , to, thick], index) =>
     thick > 0
-      ? [{ index, a: new Vector3(...joints[at]), b: new Vector3(...joints[to ?? at]), r: thick * height }]
+      ? [{ index, a: new Vector3(...joints[at]), b: to ? new Vector3(...joints[to]) : tipOf(at), r: thick * height }]
       : [],
   );
 
@@ -552,11 +649,49 @@ function* autoRigSteps(root: Object3D, joints: RigJoints): Generator<void, boole
     const pos = geo.attributes.position;
     const { rep, count, adj, adjStart } = weldGraph(geo, height * 1e-4);
 
-    // 1. Raw weights per welded vertex: distance to each bone, limited to the
-    //    closest bone and the bones touching it.
-    const W = new Float32Array(count * S);
-    const dom = new Int32Array(count); // closest bone of each vertex
+    // 1. Blender-style bone heat (heatWeights.ts): each vertex is tied to the
+    //    nearest bone it can see, then the weights spread along the surface.
+    //    If that fails for some odd mesh, the older distance weights are used.
+    let W = new Float32Array(count * S);
+    let dom = new Int32Array(count); // closest bone of each vertex
+    let heated = false;
+    try {
+      const U = new Float32Array(count * 3);
+      const done = new Uint8Array(count);
+      for (let i = 0; i < pos.count; i++) {
+        const r = rep[i];
+        if (done[r]) continue;
+        done[r] = 1;
+        U[r * 3] = pos.getX(i);
+        U[r * 3 + 1] = pos.getY(i);
+        U[r * 3 + 2] = pos.getZ(i);
+      }
+      const ix = geo.index;
+      const nt = ix ? ix.count : pos.count - (pos.count % 3);
+      const tris = new Int32Array(nt);
+      for (let t = 0; t < nt; t++) tris[t] = rep[ix ? ix.getX(t) : t];
+      const h = heatWeights({ pos: U, count, adj, adjStart, tris, segs, height });
+      W = h.W;
+      dom = h.dom;
+      // Same rule as before: a vertex blends only between its bone and the touching ones.
+      for (let v = 0; v < count; v++) {
+        const row = v * S, nb = dom[v] * S;
+        let total = 0;
+        for (let s = 0; s < S; s++) {
+          if (!nearM[nb + s]) W[row + s] = 0;
+          total += W[row + s];
+        }
+        if (total > 0) for (let s = 0; s < S; s++) W[row + s] /= total;
+        else W[row + dom[v]] = 1;
+      }
+      heated = true;
+    } catch (e) {
+      console.warn("Bone heat failed, using distance weights", e);
+      W = new Float32Array(count * S);
+      dom = new Int32Array(count);
+    }
     const seen = new Uint8Array(count);
+    if (heated) seen.fill(1);
     for (let i = 0; i < pos.count; i++) {
       const r = rep[i];
       if (seen[r]) continue;
@@ -596,7 +731,7 @@ function* autoRigSteps(root: Object3D, joints: RigJoints): Generator<void, boole
     // Only the bones a vertex may use (its own and the touching ones, at most
     // five) are smoothed, so this stays quick on big models.
     let src = W, dst = new Float32Array(W.length);
-    for (let it = 0; it < 6; it++) {
+    for (let it = 0; it < (heated ? 0 : 6); it++) {
       for (let v = 0; v < count; v++) {
         const row = v * S;
         const dv = dom[v];
@@ -662,6 +797,8 @@ function* autoRigSteps(root: Object3D, joints: RigJoints): Generator<void, boole
       }
       for (let k = 0; k < 4; k++) wts[i * 4 + k] /= total;
     }
+    // 5. The user's weight-paint dabs (bone studio), in root space like this geometry.
+    if (paint?.length) paintRigWeights(pos, idx, wts, paint, (n) => BONES.findIndex((x) => x[0] === n));
     geo.setAttribute("skinIndex", new BufferAttribute(idx, 4));
     geo.setAttribute("skinWeight", new BufferAttribute(wts, 4));
 

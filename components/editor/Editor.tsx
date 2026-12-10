@@ -11,6 +11,7 @@ import { NodeEditor } from "@/components/nodes/NodeEditor";
 import { useEditorShortcuts } from "@/hooks/useEditorShortcuts";
 import { useProjectPersistence } from "@/hooks/useProjectPersistence";
 import { RenderDialog } from "@/components/render/RenderDialog";
+import { RigStudio } from "@/components/rig/RigStudio";
 import { useSelectedObject } from "@/hooks/useSelectedObject";
 import { useSelectionStore } from "@/store/selectionStore";
 import { useEditorStore, type PanelId } from "@/store/editorStore";
@@ -53,6 +54,7 @@ export function Editor() {
     <div className="flex h-dvh flex-col overflow-hidden bg-ed-bg text-ed-text select-none">
       <Toolbar />
       <RenderDialog />
+      <RigStudio />
 
       <StudioWorkspace panels={panels} columns={columns} />
     </div>

@@ -9,11 +9,7 @@ import { MODEL_ACCEPT, withAnimationFile } from "@/lib/models/modelLoader";
 import { motionClipName, motionIdOf, motionLoops } from "@/lib/animation/motions";
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
-import { RigSection } from "@/components/rig/RigSection";
-import { BoneSection } from "@/components/rig/BoneSection";
 import { HoldSection } from "@/components/rig/HoldSection";
-import { FingerSection } from "@/components/rig/FingerSection";
-import { LookSection } from "@/components/rig/LookSection";
 import { ClothSection } from "./ClothSection";
 import { useSceneStore } from "@/store/sceneStore";
 import type { ModelObject } from "@/types/scene";
@@ -87,7 +83,6 @@ export function AnimationTab({ obj }: { obj: ModelObject }) {
 
   return (
     <div className="flex flex-col gap-2 p-2">
-      <RigSection obj={obj} asset={asset} />
       <Section title="Animations">
         {asset.clips.length || motionList.length ? (
           <div className="flex items-center gap-1.5">
@@ -188,11 +183,7 @@ export function AnimationTab({ obj }: { obj: ModelObject }) {
         ))}
       </Section>
 
-      <BoneSection obj={obj} />
       <HoldSection obj={obj} />
-
-      <FingerSection obj={obj} asset={asset} />
-      <LookSection obj={obj} asset={asset} />
 
       <ClothSection obj={obj} asset={asset} />
 

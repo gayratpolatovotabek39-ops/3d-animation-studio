@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bone, Check, FlipHorizontal2, Loader2, Trash2, Wand2, X } from "lucide-react";
+import { Bone, Check, Crosshair, FlipHorizontal2, Loader2, Trash2, Wand2, X } from "lucide-react";
 import { Checkbox, Section } from "@/components/ui/Section";
 import {
   estimateJoints,
@@ -124,13 +124,14 @@ function RigEditor({ onApply, onReset, busy }: { onApply: () => void; onReset: (
   const selected = useRigStore((s) => s.selected);
   const symmetric = useRigStore((s) => s.symmetric);
   const joints = useRigStore((s) => s.joints);
-  const { select: pick, setSymmetric, setJoints, stop } = useRigStore.getState();
+  const snapInside = useRigStore((s) => s.snapInside);
+  const { select: pick, setSymmetric, setSnapInside, setJoints, stop } = useRigStore.getState();
 
   return (
     <div className="flex flex-col gap-1.5">
       <p className="text-[10px] leading-snug text-ed-muted">
         Ko&apos;rish oynasidagi nuqtalarni bosing va strelkalar bilan suring: sariq — tana, ko&apos;k — chap tomon, qizil —
-        o&apos;ng tomon. Model old tomoni bilan +Z ga (old ko&apos;rinishda kameraga) qarab turishi kerak.
+        o&apos;ng tomon. Old ko&apos;rinishda bo&apos;g&apos;imni tirsak/tizzaga qo&apos;ying — chuqurligi o&apos;zi to&apos;g&apos;rilanadi. Model old tomoni bilan +Z ga (old ko&apos;rinishda kameraga) qarab turishi kerak.
       </p>
       <select
         aria-label="Bo'g'im"
@@ -146,6 +147,16 @@ function RigEditor({ onApply, onReset, busy }: { onApply: () => void; onReset: (
         ))}
       </select>
       <Checkbox label="Simmetriya (chap ↔ o'ng birga)" checked={symmetric} onChange={setSymmetric} />
+      <Checkbox label="Ichiga yopishsin (qalinlik o'rtasiga)" checked={snapInside} onChange={setSnapInside} />
+      <button
+        type="button"
+        className={btn}
+        disabled={!selected}
+        title="Tanlangan bo'g'imni ko'rish yo'nalishida model qalinligining o'rtasiga qo'yish"
+        onClick={() => useRigStore.getState().centerSelected?.()}
+      >
+        <Crosshair size={12} /> Markazga (model ichiga)
+      </button>
       <div className="flex gap-1.5">
         <button type="button" className={btn} disabled={busy} onClick={onReset} title="Bo'g'imlarni qaytadan avtomatik joylash">
           {busy ? <Loader2 size={12} className="animate-spin" /> : <Wand2 size={12} />}

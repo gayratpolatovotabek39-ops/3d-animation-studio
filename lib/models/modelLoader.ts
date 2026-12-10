@@ -4,8 +4,9 @@ import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { captureRig, retargetClip, type RigData } from "@/lib/animation/retarget";
 import { rigWheels } from "@/lib/models/vehicleRig";
-import { applyAutoRigAsync, estimateJoints, hasOwnSkeleton, rigKey, type RigJoints } from "@/lib/animation/autoRig";
+import { applyAutoRigAsync, estimateJoints, hasOwnSkeleton, paintKey, rigKey, type RigJoints } from "@/lib/animation/autoRig";
 import { applyBoneChains, chainsKey, type ChainRig } from "@/lib/animation/boneChains";
+import { applyBoneMoves, boneMovesKey } from "@/lib/animation/boneMoves";
 import { rigidifyHeldItems } from "@/lib/animation/rigidParts";
 import { applyFingerBones, NO_FINGERS, type FingerRig } from "@/lib/animation/fingers";
 import { findLookRig, type LookRig } from "@/lib/animation/lookAt";
@@ -97,14 +98,20 @@ const parseOnce = (source: ModelSource) => {
 /** Parse (once) the model and all its animation files. Use with React `use()`. */
 export function loadModelAsset(asset: ModelAsset): Promise<LoadedModel> {
   const joints = asset.autoRig as RigJoints | undefined;
-  const key = `${asset.id}:${asset.sources.length}:${rigKey(joints)}:${asset.vehicle ?? ""}:${chainsKey(asset.boneChains)}:${asset.fingerBones === false ? 0 : 1}`;
+  const key = `${asset.id}:${asset.sources.length}:${rigKey(joints)}:${paintKey(asset.autoRigPaint)}:${asset.vehicle ?? ""}:${chainsKey(asset.boneChains)}:${boneMovesKey(asset.boneMoves)}:${asset.fingerBones === false ? 0 : 1}`;
   let p = cache.get(key);
   if (!p) {
     p = Promise.all(asset.sources.map(parseOnce)).then(async (parsed) => {
       const scene = parsed[0].scene;
       // A static model with program-made bones: skin it before reading the rig.
       // Done in steps with pauses: a big statue would otherwise freeze the editor.
-      if (joints) await applyAutoRigAsync(scene, joints);
+      if (joints) await applyAutoRigAsync(scene, joints, asset.autoRigPaint);
+      // Joints of the model's own skeleton moved in the bone studio.
+      try {
+        applyBoneMoves(scene, asset.boneMoves);
+      } catch (e) {
+        console.warn("Moved joints failed", e);
+      }
       // A sword or spear in the hand moves as one solid piece instead of bending with the arm.
       try {
         rigidifyHeldItems(scene);

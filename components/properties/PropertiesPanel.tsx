@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Box, Circle, Film, Globe, Lightbulb, SlidersHorizontal, Video, type LucideIcon } from "lucide-react";
+import { Bone, Box, Circle, Film, Globe, Lightbulb, SlidersHorizontal, Video, type LucideIcon } from "lucide-react";
 import { CameraTab } from "./CameraTab";
 import { AnimationTab } from "./AnimationTab";
+import { BonesTab } from "./BonesTab";
 import { BoneSection } from "@/components/rig/BoneSection";
 import { Panel } from "@/components/ui/Panel";
 import { useSelectedObject } from "@/hooks/useSelectedObject";
@@ -13,7 +14,7 @@ import { MaterialTab } from "./MaterialTab";
 import { ObjectTab } from "./ObjectTab";
 import { WorldTab } from "./WorldTab";
 
-type TabId = "object" | "material" | "light" | "animation" | "camera" | "world";
+type TabId = "object" | "material" | "light" | "animation" | "bones" | "camera" | "world";
 
 interface TabDef {
   id: TabId;
@@ -70,6 +71,14 @@ function getTabs(obj: SceneObject | undefined): TabDef[] {
         icon: Film,
         className: "text-[#7fd1ff]",
         render: () => <AnimationTab key={obj.id} obj={obj} />,
+      });
+      // 🦴 Blender's Armature tab: the bone studio and every bone setting.
+      tabs.push({
+        id: "bones",
+        label: "Suyaklar (Armature)",
+        icon: Bone,
+        className: "text-[#9be22d]",
+        render: () => <BonesTab key={obj.id} obj={obj} />,
       });
     } else {
       tabs.push({

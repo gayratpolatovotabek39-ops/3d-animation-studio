@@ -407,6 +407,8 @@ export interface ModelAsset {
    * model file's own space. Lets Motion library clips move static models.
    */
   autoRig?: Record<string, Vec3>;
+  /** Weight-paint dabs from the bone studio (🦴 Suyak muharriri), repeated by the auto-rig. */
+  autoRigPaint?: { bone: string; p: Vec3; r: number; s: number }[];
   /** Turn (radians, around Y) that makes the model's front face +Z, so paths drive it nose first. */
   forwardYaw?: number;
   /** Clip whose first frame is the model's pose when no animation plays (its bind pose is broken). */
@@ -415,6 +417,11 @@ export interface ModelAsset {
   vehicle?: "car" | "bike";
   /** Extra bone chains drawn by the user (wings, tail, ears…), with their secondary motion. */
   boneChains?: BoneChain[];
+  /**
+   * Moved joints of the model's own skeleton (bone studio → Tahrir): bone name →
+   * new joint position in the model file's own space. See lib/animation/boneMoves.ts.
+   */
+  boneMoves?: Record<string, Vec3>;
   /** Add finger bones to hands that have none (default on; false = leave the hands as they are). */
   fingerBones?: boolean;
 }
@@ -449,6 +456,8 @@ export interface BoneChain {
   matchMotion: boolean;
   /** Still being placed (saved after every joint, built into bones once finished). */
   editing?: boolean;
+  /** Its mirror twin (bone studio "Simmetrik nusxa"): moving a joint moves the twin's too. */
+  mirror?: string;
 }
 
 /**
