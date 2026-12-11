@@ -53,6 +53,7 @@ import type { BoneChain, Vec3 } from "@/types/scene";
 import type { WeightOverrideRef } from "@/lib/animation/weights/types";
 import { applyWeightOverride, overrideRecipe, type OverrideStatus } from "@/lib/animation/weights/override";
 import { weightColor } from "@/lib/animation/weights/colors";
+import { WeightRepairSession } from "@/lib/animation/weights/session";
 
 /**
  * 🦴 Bone studio: a full-screen, Blender-like editor for a model's bones.
@@ -71,7 +72,7 @@ import { weightColor } from "@/lib/animation/weights/colors";
  * chains, so what is shown here is exactly what the scene gets after "Saqlash".
  * Models with their own skeleton keep it: only bones are added to them.
  */
-export type StudioMode = "edit" | "weight" | "pose";
+export type StudioMode = "edit" | "weight" | "repair" | "pose";
 export type WalkKind = "walk" | "run" | "wave" | null;
 /**
  * A selected joint: a body joint of the auto-rig, point i of a bone chain, or
@@ -170,6 +171,9 @@ export class RigStudio {
   private restQ = new Map<string, Quaternion>();
   private tailLocal = new Map<string, Vector3>();
   private chainRigs: ChainRig[] = [];
+  /** Weight Repair tab: the base-stage model (no bone chains) and its session. */
+  private repairHolder = new Group();
+  repair: WeightRepairSession | null = null;
   private vis = new Group();
   private octas: Mesh[] = [];
   private dots: Mesh[] = [];
@@ -219,7 +223,7 @@ export class RigStudio {
     this.scene.add(new HemisphereLight(0xffffff, 0x50505a, 1.6), new AmbientLight(0xffffff, 0.3));
     const sun = new DirectionalLight(0xffffff, 1.8);
     sun.position.set(3, 5, 4);
-    this.scene.add(sun, new GridHelper(6, 24, 0x555555, 0x474747), this.bareHolder, this.rigHolder, this.vis);
+    this.scene.add(sun, new GridHelper(6, 24, 0x555555, 0x474747), this.bareHolder, this.rigHolder, this.repairHolder, this.vis);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.ROTATE, RIGHT: MOUSE.PAN };
     this.bind();
@@ -281,6 +285,7 @@ export class RigStudio {
 
   dispose() {
     this.disposed = true;
+    this.repair?.dispose();
     cancelAnimationFrame(this.raf);
     this.offs.forEach((f) => f());
     this.controls.dispose();
@@ -548,7 +553,9 @@ export class RigStudio {
     if (this.busy) return;
     this.endGrab(false);
     this.walk = null;
-    if (m !== "edit" && !(await this.ensureRig())) return;
+    if (m === "repair") {
+      if (!(await this.openRepair())) return;
+    } else if (m !== "edit" && !(await this.ensureRig())) return;
     this.mode = m;
     this.applyVisibility();
     if (m === "weight") this.recolor();
@@ -560,12 +567,69 @@ export class RigStudio {
   private applyVisibility() {
     const m = this.mode;
     this.bareHolder.visible = m === "edit";
-    this.rigHolder.visible = m !== "edit";
+    this.rigHolder.visible = m === "weight" || m === "pose";
+    this.repairHolder.visible = m === "repair";
+    this.vis.visible = m !== "repair";
     // Weight colours are drawn on the skinned meshes themselves (right size and pose for any model).
     for (const sm of this.rigMeshes) {
       const M = this.mats.get(sm);
       if (M) sm.material = m === "weight" ? M.weight : M.own;
     }
+  }
+
+  /** The recipe of the base weights as they are set up now (see override.ts). */
+  private recipeNow() {
+    return overrideRecipe({ autoRigged: !this.own, joints: this.joints, paint: this.strokes, boneMoves: this.moves });
+  }
+
+  /**
+   * Weight Repair: a base-stage copy (auto-rig + paint, or own skeleton + moved
+   * joints; no chains) with the saved repairs, and its session. Rebuilt when the
+   * joints / paint / moved joints changed since (unsaved repairs are dropped then).
+   */
+  private async openRepair(): Promise<boolean> {
+    const recipe = this.recipeNow();
+    if (this.repair && this.repair.recipe === recipe) return true;
+    if (this.repair) {
+      this.repair.dispose();
+      this.repair = null;
+      this.cb.onMessage("Suyaklar o'zgargani uchun tuzatish qaytadan boshlandi (saqlanmagan tuzatishlar tashlandi).");
+    }
+    this.setBusy("⏳ Tuzatish uchun model tayyorlanmoqda…");
+    try {
+      const root = await this.loadBare();
+      if (!this.own && !(await applyAutoRigAsync(root, this.joints, this.strokes))) throw new Error("skeletni qo'yib bo'lmadi");
+      if (this.own) applyBoneMoves(root, this.moves);
+      const session = await WeightRepairSession.create(root, { recipe, weightOverride: this.weightOverride });
+      if (this.disposed) {
+        session.dispose();
+        return false;
+      }
+      this.placeHolder(this.repairHolder, root);
+      this.repair = session;
+      return true;
+    } catch (e) {
+      this.cb.onMessage("Tuzatishni boshlab bo'lmadi: " + (e instanceof Error ? e.message : String(e)), true);
+      return false;
+    } finally {
+      this.setBusy(null);
+    }
+  }
+
+  /** Start the Repair tab's session again (e.g. after the saved repairs were accepted on new base weights). */
+  async reloadRepair() {
+    this.repair?.dispose();
+    this.repair = null;
+    const ok = await this.openRepair();
+    this.applyVisibility();
+    this.cb.onChange();
+    return ok;
+  }
+
+  /** The asset's saved repairs changed (saved from the Repair tab): the rig and the session use them from now on. */
+  setWeightOverride(ref: WeightOverrideRef | undefined) {
+    this.weightOverride = ref;
+    this.rigFor = ""; // the Weight / Pose rig is rebuilt with them next time
   }
 
   /** Skin a fresh copy with the current joints, chains and brush dabs (the program's own code). */
@@ -580,7 +644,7 @@ export class RigStudio {
       if (this.own) applyBoneMoves(root, this.moves);
       // Saved weight repairs: after the base weights, before the chains (as in modelLoader).
       if (this.weightOverride) {
-        const recipe = overrideRecipe({ autoRigged: !this.own, joints: this.joints, paint: this.strokes, boneMoves: this.moves });
+        const recipe = this.recipeNow();
         this.overrideStatus = await applyWeightOverride(root, this.weightOverride, recipe);
       }
       this.chainRigs = applyBoneChains(root, this.chains);

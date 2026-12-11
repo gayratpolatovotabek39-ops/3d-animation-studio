@@ -342,3 +342,22 @@ showProblems, seamThreshold })`, `restore()`, `invalidate()`, `setMeshes()`,
   written. `restore()` puts the exact original material (or material array)
   back; `dispose()` also frees the materials and textures it created.
   After a repair / undo, `invalidate()` recomputes the per-vertex data.
+
+## Stage 9 — Weight Repair tab (Rig Studio → "Tuzatish")
+
+- `session.ts` — `WeightRepairSession`: a plain class (no three.js objects in Zustand) that owns one
+  `WeightHistory`, the base skins and the job runner for the meshes in the studio's repair holder.
+  - `create()` copies the base skins **before** applying a saved `weightOverride`, then seeds the
+    history with them, so *Restore Original* returns to the true base, not the saved repair.
+  - `run(kind)` → `runRepairJob` (Stage 6) → validated result → exactly one `WeightHistory.apply` step.
+    Cancelled or failed jobs apply nothing.
+  - Shared geometry: only the first mesh of a geometry can be selected/repaired; the others are locked.
+  - `buildSave()` → sparse override against the bases (Stage 7); `undefined` when nothing differs.
+  - Persistence state: none / saved / unsaved / stale-recipe / stale-base / invalid.
+  - Visualisation goes through Stage 8 `WeightVisualizer` (read-only; the original materials are restored).
+- `components/rig/WeightRepairPanel.tsx` — the UI (operations, params, job progress + cancel, history,
+  visualisation, persistence status, "apply anyway" for stale-base).
+- Rig Studio: new mode `"repair"` with its own holder; it is built from the base stage (auto-rig + paint,
+  or own skeleton + bone moves; no chains, fingers or held items). Changing joints rebuilds it and drops
+  unsaved repairs. Saving repairs also saves the rig settings they were made on, so the recipe matches.
+- Properties → Bones shows whether the saved repair is applied in the scene.

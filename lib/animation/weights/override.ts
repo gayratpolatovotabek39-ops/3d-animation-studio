@@ -506,7 +506,9 @@ export function setOverrideStatus(assetId: string, s: OverrideStatus) {
   statuses.set(assetId, s);
   listeners.forEach((l) => l());
 }
-export const getOverrideStatus = (assetId: string): OverrideStatus => statuses.get(assetId) ?? { state: "none" };
+const NONE: OverrideStatus = { state: "none" };
+/** Same object until the status changes (safe for useSyncExternalStore). */
+export const getOverrideStatus = (assetId: string): OverrideStatus => statuses.get(assetId) ?? NONE;
 export function subscribeOverrideStatus(fn: () => void) {
   listeners.add(fn);
   return () => {

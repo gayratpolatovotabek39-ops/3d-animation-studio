@@ -19,9 +19,12 @@ import {
   Trash2,
   Undo2,
   Wand2,
+  Wrench,
   X,
   Zap,
 } from "lucide-react";
+import { WeightRepairLegend, WeightRepairPanel } from "@/components/rig/WeightRepairPanel";
+import { acceptCurrentBase } from "@/lib/animation/weights/override";
 import { JOINT_LABELS, JOINTS, type RigJoints, type RigPaintStroke } from "@/lib/animation/autoRig";
 import { CHAIN_KIND_LABELS } from "@/lib/animation/boneChains";
 import { RigStudio as Studio, type StudioMode, type WalkKind } from "@/lib/animation/rigStudio";
@@ -57,6 +60,9 @@ export function RigStudio() {
   return <StudioWindow key={`${objectId}:${asset.id}`} objectId={objectId} asset={asset} />;
 }
 
+/** The asset as the store holds it now (the prop may be older). */
+const latestAsset = (asset: ModelAsset) => useAssetStore.getState().models[asset.id] ?? asset;
+
 function StudioWindow({ objectId, asset }: { objectId: string; asset: ModelAsset }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const ring = useRef<HTMLDivElement>(null);
@@ -65,8 +71,13 @@ function StudioWindow({ objectId, asset }: { objectId: string; asset: ModelAsset
   const [busy, setBusy] = useState<string | null>("Model yuklanmoqda…");
   const [msg, setMsg] = useState<{ text: string; error?: boolean }>({ text: "" });
 
+  // The studio is built once per asset id: saving repairs from the Repair tab updates the asset
+  // without rebuilding the studio (and its repair session).
+  const assetId = asset.id;
   useEffect(() => {
     if (!canvas.current) return;
+    const asset = useAssetStore.getState().models[assetId];
+    if (!asset) return;
     // Joints being placed in the side panel (the older editor) win over the saved ones.
     const rig = useRigStore.getState();
     const joints = (rig.objectId === objectId && rig.joints) || (asset.autoRig as RigJoints | undefined) || null;
@@ -103,13 +114,25 @@ function StudioWindow({ objectId, asset }: { objectId: string; asset: ModelAsset
       window.removeEventListener("pointermove", move);
       st.dispose();
     };
-  }, [asset, objectId]);
+  }, [assetId, objectId]);
 
   const close = () => useRigStore.getState().openStudio(null);
-  const save = () => {
+  const save = async () => {
     if (!s) return;
+    const latest = latestAsset(asset);
+    // Unsaved weight repairs go in with everything else.
+    let weightOverride = latest.weightOverride;
+    if (s.repair?.state.persistence === "unsaved") {
+      try {
+        weightOverride = await s.repair.buildSave();
+      } catch (e) {
+        setMsg({ text: "Tuzatishlarni saqlab bo'lmadi: " + (e instanceof Error ? e.message : String(e)), error: true });
+        return;
+      }
+    }
     useAssetStore.getState().putModel({
-      ...asset,
+      ...latest,
+      weightOverride,
       ...(s.own ? {} : { autoRig: { ...s.joints }, autoRigPaint: s.strokes.length ? s.strokes.map((x) => ({ ...x, p: [...x.p] as [number, number, number] })) : undefined }),
       boneChains: s.chains.map((c) => ({ ...c, points: c.points.map((p) => [...p] as [number, number, number]) })),
       // Moved joints of the model's own skeleton.
@@ -118,6 +141,42 @@ function StudioWindow({ objectId, asset }: { objectId: string; asset: ModelAsset
     if (useRigStore.getState().objectId === objectId) useRigStore.getState().stop();
     close();
   };
+  // Weight Repair tab: save the repairs into the asset (the studio stays open).
+  const saveRepairs = async () => {
+    if (!s?.repair) return;
+    try {
+      const ref = await s.repair.buildSave();
+      // The repairs were made on these base weights: save the rig settings they come from too,
+      // so the scene's loader builds the same base and applies them (bone chains stay as they are).
+      useAssetStore.getState().putModel({
+        ...latestAsset(asset),
+        ...(s.own
+          ? { boneMoves: Object.keys(s.moves).length ? JSON.parse(JSON.stringify(s.moves)) : undefined }
+          : { autoRig: { ...s.joints }, autoRigPaint: s.strokes.length ? s.strokes.map((x) => ({ ...x, p: [...x.p] as [number, number, number] })) : undefined }),
+        weightOverride: ref,
+      });
+      s.setWeightOverride(ref);
+      s.repair.markSaved(ref);
+      setMsg({ text: ref ? `✔ Tuzatishlar saqlandi (${ref.meshes.reduce((a, m) => a + m.deltaVertices, 0)} cho'qqi).` : "✔ Tuzatishlar yo'q — saqlangan tuzatish olib tashlandi." });
+    } catch (e) {
+      setMsg({ text: "Tuzatishlarni saqlab bo'lmadi: " + (e instanceof Error ? e.message : String(e)), error: true });
+    }
+  };
+  // The user confirmed "apply anyway" for repairs made on other base weights.
+  const applyAnyway = async () => {
+    const r = s?.repair;
+    const latest = latestAsset(asset);
+    if (!s || !r || !latest.weightOverride) return;
+    try {
+      const ref = acceptCurrentBase(latest.weightOverride, r.overrideStatus);
+      useAssetStore.getState().putModel({ ...latest, weightOverride: ref });
+      s.setWeightOverride(ref);
+      await s.reloadRepair();
+    } catch (e) {
+      setMsg({ text: "Qo'llab bo'lmadi: " + (e instanceof Error ? e.message : String(e)), error: true });
+    }
+  };
+
   const mode = s?.mode ?? "edit";
   const setMode = (m: StudioMode) => void s?.setMode(m);
   const walk = (k: WalkKind) => s?.setWalk(k);
@@ -148,6 +207,9 @@ function StudioWindow({ objectId, asset }: { objectId: string; asset: ModelAsset
         <button type="button" className={`${btn} ${mode === "weight" ? on : ""}`} onClick={() => setMode("weight")}>
           <PaintBucket size={12} /> Og&apos;irlik
         </button>
+        <button type="button" className={`${btn} ${mode === "repair" ? on : ""}`} onClick={() => setMode("repair")} title="Og'irliklarni tekshirish va tuzatish">
+          <Wrench size={12} /> Tuzatish
+        </button>
         <button type="button" className={`${btn} ${mode === "pose" ? on : ""}`} onClick={() => setMode("pose")} title="Tab">
           <Hand size={12} /> Poza
         </button>
@@ -159,7 +221,7 @@ function StudioWindow({ objectId, asset }: { objectId: string; asset: ModelAsset
           <Eye size={12} /> Rentgen
         </button>
         <span className="flex-1" />
-        <button type="button" className={`${btn} !bg-[#2f8a4a] !text-white`} onClick={save} disabled={!!busy || !s}>
+        <button type="button" className={`${btn} !bg-[#2f8a4a] !text-white`} onClick={() => void save()} disabled={!!busy || !s || !!s.repair?.state.job}>
           <Save size={12} /> Saqlash va sahnaga qo&apos;llash
         </button>
         <button type="button" className={btn} onClick={close}>
@@ -176,6 +238,7 @@ function StudioWindow({ objectId, asset }: { objectId: string; asset: ModelAsset
             0 <i className="inline-block h-2 w-28 rounded-sm bg-[linear-gradient(90deg,#00f,#0ff,#0f0,#ff0,#f00)]" /> 1 og&apos;irlik
           </div>
         )}
+        {mode === "repair" && s?.repair && <WeightRepairLegend session={s.repair} />}
         {busy && (
           <div className="absolute inset-0 flex items-center justify-center gap-2 bg-black/45 text-sm">
             <Loader2 size={16} className="animate-spin" /> {busy}
@@ -430,6 +493,8 @@ function StudioWindow({ objectId, asset }: { objectId: string; asset: ModelAsset
           </>
         )}
 
+        {s && mode === "repair" && s.repair && <WeightRepairPanel session={s.repair} onSave={saveRepairs} onApplyAnyway={applyAnyway} />}
+
         {s && mode === "pose" && (
           <>
             <h3 className={head}>Suyakni o&apos;zgartirish</h3>
@@ -481,7 +546,7 @@ function StudioWindow({ objectId, asset }: { objectId: string; asset: ModelAsset
           </>
         )}
 
-        {s && mode !== "edit" && (
+        {s && (mode === "weight" || mode === "pose") && (
           <>
             <h3 className={head}>Suyaklar</h3>
             <div className="max-h-72 overflow-y-auto rounded bg-ed-field">
@@ -507,6 +572,11 @@ function StudioWindow({ objectId, asset }: { objectId: string; asset: ModelAsset
               <b>Shift+M</b> simmetrik nusxa, <b>C</b> — model ichiga, <b>1/3/7</b> ko&apos;rinish, <b>Ctrl+Z</b>, <b>Tab</b> — poza. Bo&apos;sh joyni
               sudrash — aylantirish, o&apos;ng tugma — siljitish.
             </>
+          ) : mode === "repair" ? (
+            <>
+              <b className="text-ed-text">Tuzatish:</b> og&apos;irliklar tekshiriladi va tuzatiladi (zanjir suyaklarisiz asosiy model). Har tuzatish —
+              bitta «Orqaga» qadami. «Tuzatishlarni saqlash» ularni modelga yozadi; asl model fayli o&apos;zgarmaydi.
+            </>
           ) : mode === "weight" ? (
             <>
               <b className="text-ed-text">Og&apos;irlik:</b> suyakni ro&apos;yxatdan yoki sahnada bosing — qizil = to&apos;liq ergashadi, ko&apos;k =
@@ -525,7 +595,9 @@ function StudioWindow({ objectId, asset }: { objectId: string; asset: ModelAsset
       <div className="border-t border-ed-border bg-ed-header px-3 py-1 text-[11px] text-ed-muted">
         {mode === "edit"
           ? `✏ Tahrir · ${s?.own ? `o'z skeleti · ${movedCount} ta bo'g'im ko'chirilgan · ` : ""}${s?.chains.length ?? 0} ta qo'shilgan suyak · tanlangan: ${selName}`
-          : mode === "weight"
+          : mode === "repair"
+            ? `🔧 Tuzatish · ${s?.repair?.state.report ? `${s.repair.state.report.errorCount} xato, ${s.repair.state.report.warningCount} ogohlantirish` : "…"}`
+            : mode === "weight"
             ? `🎨 Og'irlik · ${s?.labelOf(s.selBone) ?? "—"}`
             : `🕺 Poza · ${s?.labelOf(s.selBone) ?? "—"}`}
       </div>
