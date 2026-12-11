@@ -14,6 +14,7 @@
  * Read-only: it reads the position and index attributes.
  */
 import type { BufferGeometry } from "three";
+import { CHUNK, type Steps, drain, tick } from "./progress";
 
 export interface Topology {
   count: number;
@@ -35,23 +36,59 @@ interface PosLike {
   getZ(i: number): number;
 }
 
-function csr(count: number, pairs: number[]): { start: Int32Array; list: Int32Array } {
+/** Pairs (a, b) → sorted, de-duplicated rows (CSR), in steps. */
+function* csr(count: number, pairs: number[], phase: string, index: number, of: number): Steps<{ start: Int32Array; list: Int32Array }> {
   const deg = new Int32Array(count + 1);
-  for (let i = 0; i < pairs.length; i += 2) deg[pairs[i] + 1]++;
+  const P = pairs.length;
+  for (let i = 0; i < P; i += 2) {
+    if (i % (CHUNK * 8) === 0) yield tick(phase, index, of, i / 2, P);
+    deg[pairs[i] + 1]++;
+  }
   for (let v = 0; v < count; v++) deg[v + 1] += deg[v];
   const list = new Int32Array(deg[count]);
   const fill = deg.slice(0, count);
-  for (let i = 0; i < pairs.length; i += 2) list[fill[pairs[i]]++] = pairs[i + 1];
-  // Sort and de-duplicate each row (deterministic order).
+  for (let i = 0; i < P; i += 2) {
+    if (i % (CHUNK * 8) === 0) yield tick(phase, index, of, P / 2 + i / 2, P);
+    list[fill[pairs[i]]++] = pairs[i + 1];
+  }
+  // Sort (insertion: rows are short) and de-duplicate each row, in place: deterministic order.
   const start = new Int32Array(count + 1);
   let w = 0;
   for (let v = 0; v < count; v++) {
-    const row = Array.from(list.subarray(deg[v], deg[v + 1])).sort((a, b) => a - b);
+    if (v % CHUNK === 0) yield tick(phase, index, of, P, P);
+    const a = deg[v], b = deg[v + 1];
+    for (let i = a + 1; i < b; i++) {
+      const x = list[i];
+      let j = i - 1;
+      while (j >= a && list[j] > x) {
+        list[j + 1] = list[j];
+        j--;
+      }
+      list[j + 1] = x;
+    }
     start[v] = w;
-    for (let k = 0; k < row.length; k++) if (k === 0 || row[k] !== row[k - 1]) list[w++] = row[k];
+    for (let k = a; k < b; k++) if (k === a || list[k] !== list[k - 1]) list[w++] = list[k];
   }
   start[count] = w;
   return { start, list: list.slice(0, w) };
+}
+
+/** Positions (n × 3, Float64) and triangle indices (or null) of a geometry, copied. */
+export function geometryArrays(geo: BufferGeometry): { positions: Float64Array; index: Uint32Array | null } {
+  const pos = geo.getAttribute("position") as (PosLike & { array?: ArrayLike<number>; itemSize?: number; normalized?: boolean; isInterleavedBufferAttribute?: boolean }) | undefined;
+  if (!pos) throw new Error("buildTopology: no position attribute");
+  let positions: Float64Array;
+  if (!pos.isInterleavedBufferAttribute && !pos.normalized && pos.itemSize === 3 && pos.array && pos.array.length === pos.count * 3) positions = Float64Array.from(pos.array);
+  else {
+    positions = new Float64Array(pos.count * 3);
+    for (let v = 0; v < pos.count; v++) {
+      positions[v * 3] = pos.getX(v);
+      positions[v * 3 + 1] = pos.getY(v);
+      positions[v * 3 + 2] = pos.getZ(v);
+    }
+  }
+  const idx = geo.getIndex();
+  return { positions, index: idx ? Uint32Array.from(idx.array) : null };
 }
 
 /**
@@ -59,68 +96,90 @@ function csr(count: number, pairs: number[]): { start: Int32Array; list: Int32Ar
  * which vertices are twins; default: 1e-6 of the bounding box diagonal.
  */
 export function buildTopology(geo: BufferGeometry, weldEps?: number): Topology {
-  const pos = geo.getAttribute("position") as PosLike | undefined;
-  if (!pos) throw new Error("buildTopology: no position attribute");
-  const n = pos.count;
+  const { positions, index } = geometryArrays(geo);
+  return drain(topologySteps(positions, index, weldEps));
+}
+
+/** {@link buildTopology} from plain arrays, as steps (for the worker). */
+export function* topologySteps(P: ArrayLike<number>, index: ArrayLike<number> | null, weldEps?: number): Steps<Topology> {
+  const n = P.length / 3;
+  const X = (v: number) => P[v * 3];
+  const Y = (v: number) => P[v * 3 + 1];
+  const Z = (v: number) => P[v * 3 + 2];
 
   // Edges from triangles (indexed, or every 3 vertices).
   const pairs: number[] = [];
-  const idx = geo.getIndex();
   const tri = (a: number, b: number, c: number) => {
     if (a >= n || b >= n || c >= n || a < 0 || b < 0 || c < 0) return;
     if (a !== b) pairs.push(a, b, b, a);
     if (b !== c) pairs.push(b, c, c, b);
     if (c !== a) pairs.push(c, a, a, c);
   };
-  if (idx) for (let i = 0; i + 2 < idx.count; i += 3) tri(idx.getX(i), idx.getX(i + 1), idx.getX(i + 2));
-  else for (let i = 0; i + 2 < n; i += 3) tri(i, i + 1, i + 2);
-  const e = csr(n, pairs);
+  const triCount = Math.floor((index ? index.length : n) / 3);
+  for (let t = 0; t < triCount; t++) {
+    if (t % CHUNK === 0) yield tick("topology: triangles", 0, 7, t, triCount);
+    if (index) tri(index[t * 3], index[t * 3 + 1], index[t * 3 + 2]);
+    else tri(t * 3, t * 3 + 1, t * 3 + 2);
+  }
+  const e = yield* csr(n, pairs, "topology: edges", 1, 7);
 
   // Twins: hash positions into cells of size eps, compare within the cell and its neighbours.
   let eps = weldEps;
   if (eps === undefined) {
-    let lo = [Infinity, Infinity, Infinity];
-    let hi = [-Infinity, -Infinity, -Infinity];
+    const lo = [Infinity, Infinity, Infinity];
+    const hi = [-Infinity, -Infinity, -Infinity];
     for (let v = 0; v < n; v++) {
-      const p = [pos.getX(v), pos.getY(v), pos.getZ(v)];
-      lo = lo.map((x, k) => Math.min(x, p[k]));
-      hi = hi.map((x, k) => Math.max(x, p[k]));
+      const p = [X(v), Y(v), Z(v)];
+      for (let k = 0; k < 3; k++) {
+        if (p[k] < lo[k]) lo[k] = p[k];
+        if (p[k] > hi[k]) hi[k] = p[k];
+      }
     }
     const diag = n ? Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) : 0;
-    eps = Math.max(diag * 1e-6, 1e-12);
+    eps = Math.max(Number.isFinite(diag) ? diag * 1e-6 : 0, 1e-12);
   }
-  const cells = new Map<string, number[]>();
-  const cellOf = (v: number) => [Math.floor(pos.getX(v) / eps!), Math.floor(pos.getY(v) / eps!), Math.floor(pos.getZ(v) / eps!)];
+  // Cells keyed by a numeric hash of their coordinates; a collision only adds distance checks.
+  const cells = new Map<number, number[]>();
+  const cellKey = (cx: number, cy: number, cz: number) => Math.imul(cx | 0, 73856093) ^ Math.imul(cy | 0, 19349663) ^ Math.imul(cz | 0, 83492791);
+  const FINE = CHUNK / 4;
   for (let v = 0; v < n; v++) {
-    if (!Number.isFinite(pos.getX(v) + pos.getY(v) + pos.getZ(v))) continue;
-    const k = cellOf(v).join(",");
+    if (v % FINE === 0) yield tick("topology: grid", 2, 7, v, n);
+    if (!Number.isFinite(X(v) + Y(v) + Z(v))) continue;
+    const k = cellKey(Math.floor(X(v) / eps), Math.floor(Y(v) / eps), Math.floor(Z(v) / eps));
     const list = cells.get(k);
     if (list) list.push(v);
     else cells.set(k, [v]);
   }
   const tw: number[] = [];
   const eps2 = eps * eps;
+  const seenCell = new Set<number>();
   for (let v = 0; v < n; v++) {
-    if (!Number.isFinite(pos.getX(v) + pos.getY(v) + pos.getZ(v))) continue;
-    const [cx, cy, cz] = cellOf(v);
+    if (v % FINE === 0) yield tick("topology: twins", 3, 7, v, n);
+    if (!Number.isFinite(X(v) + Y(v) + Z(v))) continue;
+    const cx = Math.floor(X(v) / eps), cy = Math.floor(Y(v) / eps), cz = Math.floor(Z(v) / eps);
+    seenCell.clear();
     for (let dx = -1; dx <= 1; dx++)
       for (let dy = -1; dy <= 1; dy++)
         for (let dz = -1; dz <= 1; dz++) {
-          const list = cells.get(`${cx + dx},${cy + dy},${cz + dz}`);
+          const key = cellKey(cx + dx, cy + dy, cz + dz);
+          if (seenCell.has(key)) continue; // two neighbour cells hashing alike: visit once
+          seenCell.add(key);
+          const list = cells.get(key);
           if (!list) continue;
           for (const u of list) {
             if (u === v) continue;
-            const ddx = pos.getX(u) - pos.getX(v), ddy = pos.getY(u) - pos.getY(v), ddz = pos.getZ(u) - pos.getZ(v);
+            const ddx = X(u) - X(v), ddy = Y(u) - Y(v), ddz = Z(u) - Z(v);
             if (ddx * ddx + ddy * ddy + ddz * ddz <= eps2) tw.push(v, u);
           }
         }
   }
-  const t = csr(n, tw);
+  const t = yield* csr(n, tw, "topology: twin lists", 4, 7);
 
   // Seam twins: v and its twin u share an edge.
   const sm: number[] = [];
   const near = new Set<number>();
-  for (let v = 0; v < n; v++)
+  for (let v = 0; v < n; v++) {
+    if (v % CHUNK === 0) yield tick("topology: seams", 5, 7, v, n);
     for (let i = t.start[v]; i < t.start[v + 1]; i++) {
       const u = t.list[i];
       near.clear();
@@ -135,6 +194,7 @@ export function buildTopology(geo: BufferGeometry, weldEps?: number): Topology {
           break;
         }
     }
-  const sq = csr(n, sm);
+  }
+  const sq = yield* csr(n, sm, "topology: seam lists", 6, 7);
   return { count: n, adjStart: e.start, adj: e.list, twinStart: t.start, twin: t.list, seamStart: sq.start, seam: sq.list };
 }

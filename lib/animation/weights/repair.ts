@@ -21,6 +21,7 @@ import type { MeshKey, SkinData, SkinLayout, Tolerances } from "./types";
 import { indexLayoutProblem, normalize4, readWeightsAt, unsignedMax, weightLayoutProblem, writeWeights } from "./numeric";
 import { type AttrLike, type View, viewOf } from "./validate";
 import type { Topology } from "./topology";
+import { CHUNK, type Steps, drain, tick } from "./progress";
 
 export type RepairStep = "removeInvalid" | "normalize" | "limit" | "zeroFromNeighbours" | "smooth" | "mirror";
 
@@ -85,6 +86,8 @@ export function skinViews(mesh: SkinnedMesh): SkinViews | string {
 }
 
 export const compactCopy = (v: View) => {
+  // Plain (not interleaved) attribute: one block copy.
+  if (v.stride === INFLUENCES && v.offset === 0 && v.array.length >= v.count * INFLUENCES) return v.array.slice(0, v.count * INFLUENCES);
   const out = new (v.array.constructor as new (n: number) => typeof v.array)(v.count * INFLUENCES);
   for (let i = 0; i < v.count; i++) for (let k = 0; k < INFLUENCES; k++) out[i * INFLUENCES + k] = v.array[i * v.stride + v.offset + k];
   return out;
@@ -163,6 +166,11 @@ export function normalizeAt(W: Float64Array, o: number, zeroEps: number) {
  * "zeroFromNeighbours". Pure: `data` is not modified.
  */
 export function repairSkin(data: SkinData, steps: RepairStep[], topology: Topology | null, options: RepairOptions = {}): RepairResult {
+  return drain(repairSkinSteps(data, steps, topology, options));
+}
+
+/** {@link repairSkin} as steps: yields progress every CHUNK vertices (see progress.ts). */
+export function* repairSkinSteps(data: SkinData, steps: RepairStep[], topology: Topology | null, options: RepairOptions = {}): Steps<RepairResult> {
   const tol: Tolerances = { ...DEFAULT_TOLERANCES, ...options.tolerances };
   const n = data.weight.length / INFLUENCES;
   const { boneCount } = data;
@@ -182,13 +190,15 @@ export function repairSkin(data: SkinData, steps: RepairStep[], topology: Topolo
   const count = (step: RepairStep) => (stepCounts[step] = (stepCounts[step] ?? 0) + 1);
   const intMax = data.weightLayout.normalized ? unsignedMax(data.weightLayout.kind) : 0;
 
-  for (const step of steps) {
+  for (let si = 0; si < steps.length; si++) {
+    const step = steps[si];
     if (step === "zeroFromNeighbours") {
       if (!topology || topology.count !== n) throw new Error("zeroFromNeighbours needs the mesh topology");
-      zeroPass();
+      yield* zeroPass(si);
       continue;
     }
     for (let v = 0; v < n; v++) {
+      if (v % CHUNK === 0) yield tick(step, si, steps.length + 1, v, n);
       if (!selected[v] || failed.has(v)) continue;
       const o = v * INFLUENCES;
 
@@ -247,7 +257,7 @@ export function repairSkin(data: SkinData, steps: RepairStep[], topology: Topolo
     }
   }
 
-  function zeroPass() {
+  function* zeroPass(si: number): Steps<void> {
     const topo = topology!;
     // Evidence comes from the state before this pass, from vertices that are fully valid.
     const EI = I.slice();
@@ -256,6 +266,7 @@ export function repairSkin(data: SkinData, steps: RepairStep[], topology: Topolo
     for (let v = 0; v < n; v++) ok[v] = !failed.has(v) && isValidVertex(EI, EW, v * INFLUENCES, boneCount, tol) ? 1 : 0;
 
     for (let v = 0; v < n; v++) {
+      if (v % CHUNK === 0) yield tick("zeroFromNeighbours", si, steps.length + 1, v, n);
       if (!selected[v]) continue;
       const o = v * INFLUENCES;
       // Only vertices with no usable weight at all: all finite, >= 0, summing to ~0,
@@ -316,7 +327,7 @@ export function repairSkin(data: SkinData, steps: RepairStep[], topology: Topolo
     }
   }
 
-  return finishRepair(data, I, W, touched, failed, stepCounts, tol);
+  return yield* finishRepairSteps(data, I, W, touched, failed, stepCounts, tol, steps.length, steps.length + 1);
 }
 
 /** Float64 working copies of a skin: indices and weights (as three.js reads them). */
@@ -355,6 +366,22 @@ export function finishRepair(
   stepCounts: Partial<Record<RepairStep, number>>,
   tol: Tolerances,
 ): RepairResult {
+  return drain(finishRepairSteps(data, I, W, touched, failed, stepCounts, tol, 0, 1));
+}
+
+/** {@link finishRepair} as steps. */
+export function* finishRepairSteps(
+  data: SkinData,
+  I: Float64Array,
+  W: Float64Array,
+  touched: Uint8Array,
+  failed: Map<number, Unrepaired>,
+  stepCounts: Partial<Record<RepairStep, number>>,
+  tol: Tolerances,
+  /** Its place among the caller's phases (for progress). */
+  phase: number,
+  phases: number,
+): Steps<RepairResult> {
   const n = data.weight.length / INFLUENCES;
   for (const v of failed.keys()) touched[v] = 0;
   const after: SkinData = { ...data, index: data.index.slice() as SkinData["index"], weight: data.weight.slice() as SkinData["weight"] };
@@ -362,6 +389,7 @@ export function finishRepair(
   const check = new Float64Array(INFLUENCES);
   const ci = new Float64Array(INFLUENCES);
   for (let v = 0; v < n; v++) {
+    if (v % CHUNK === 0) yield tick("finish", phase, phases, v, n);
     if (!touched[v]) continue;
     const o = v * INFLUENCES;
     writeWeights(after.weight, after.weightLayout, v, W.subarray(o, o + INFLUENCES));

@@ -16,7 +16,8 @@
 import type { BufferGeometry } from "three";
 import { DEFAULT_TOLERANCES, INFLUENCES } from "./types";
 import type { SkinData, Tolerances } from "./types";
-import { type RepairResult, type Unrepaired, decodeSkin, finishRepair, isValidVertex, normalizeAt, selectionMask, setSlots } from "./repair";
+import { CHUNK, type Steps, drain, tick } from "./progress";
+import { type RepairResult, type Unrepaired, decodeSkin, finishRepairSteps, isValidVertex, normalizeAt, selectionMask, setSlots } from "./repair";
 
 // ---------- bone names ----------
 
@@ -166,6 +167,11 @@ export function restPositions(geo: BufferGeometry): Float64Array {
 }
 
 export function mirrorSkin(data: SkinData, positions: Float64Array, boneNames: string[], options: MirrorOptions = {}): RepairResult & { boneMap: BoneMap } {
+  return drain(mirrorSkinSteps(data, positions, boneNames, options));
+}
+
+/** {@link mirrorSkin} as steps: yields progress every CHUNK vertices (see progress.ts). */
+export function* mirrorSkinSteps(data: SkinData, positions: Float64Array, boneNames: string[], options: MirrorOptions = {}): Steps<RepairResult & { boneMap: BoneMap }> {
   const tol: Tolerances = { ...DEFAULT_TOLERANCES, ...options.tolerances };
   const n = data.weight.length / INFLUENCES;
   if (positions.length !== n * 3) throw new Error(`${data.key.path}: ${positions.length / 3} positions for ${n} vertices`);
@@ -204,6 +210,7 @@ export function mirrorSkin(data: SkinData, positions: Float64Array, boneNames: s
     return d > mtol! ? 1 : d < -mtol! ? -1 : 0;
   };
   for (let v = 0; v < n; v++) {
+    if (v % CHUNK === 0) yield tick("mirror: index", 0, 3, v, n);
     if (side(v) < 0) continue;
     const k = `${cell(positions[v * 3])},${cell(positions[v * 3 + 1])},${cell(positions[v * 3 + 2])}`;
     const list = grid.get(k);
@@ -213,6 +220,7 @@ export function mirrorSkin(data: SkinData, positions: Float64Array, boneNames: s
   const nameOf = (b: number) => boneNames[b] ?? `#${b}`;
 
   for (let v = 0; v < n; v++) {
+    if (v % CHUNK === 0) yield tick("mirror", 1, 3, v, n);
     if (!selected[v] || side(v) >= 0) continue; // only target-side vertices change
     const m = [positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]];
     m[ax] = 2 * c - m[ax];
@@ -281,7 +289,7 @@ export function mirrorSkin(data: SkinData, positions: Float64Array, boneNames: s
     touched[v] = 1;
   }
 
-  const result = finishRepair(data, I, W, touched, failed, {}, tol);
+  const result = yield* finishRepairSteps(data, I, W, touched, failed, {}, tol, 2, 3);
   result.stepCounts.mirror = result.changed.length;
   return { ...result, boneMap };
 }

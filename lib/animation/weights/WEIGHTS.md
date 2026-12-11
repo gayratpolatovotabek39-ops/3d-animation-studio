@@ -204,3 +204,52 @@ none) and records one step; `undo()`, `redo()`, `restoreOriginal()`.
   the step before committing, so a failed commit records nothing.
 - Restore Original is itself a step (undoable) and restores the original
   bytes exactly, NaN and invalid indices included.
+
+## Background jobs (`progress.ts`, `jobs.ts`, `weights.worker.ts`, `runner.ts`)
+
+```
+main thread                                   worker (or in-thread fallback)
+WeightJobRunner.run ── lock geometry ──┐
+  extractSkin / positions (copies) ────┼─ run (transfer) ─▶ attachWeightWorker
+  onProgress ◀───────────────────────── progress ◀─── drive(generator): yields every
+  signal.abort() ─────────────────────── cancel ──▶     8 ms, checks cancel each tick
+  checkJobResult (full)  ◀───────────── done (transfer) / cancelled / error
+runRepairJob → WeightHistory.apply  (one job = one step, atomic)
+```
+
+- **Algorithms as steps.** Repair, Smooth, Mirror, topology and the final
+  encode are generators (the pattern of `autoRigSteps`) yielding a `Tick`
+  every 8,192 vertices (2,048 in the twin search). `drain` runs one to the end
+  (the plain functions, unchanged results); `drive` runs one asynchronously,
+  giving the event loop a turn every `sliceMs` (8 ms) through a MessageChannel
+  — so a `cancel` message is received mid-mesh — and stops at the next tick
+  once cancelled.
+- **Data.** The skin, rest positions, triangle indices and selection are fresh
+  copies, transferred (zero-copy) to the worker and back; the attributes' own
+  buffers are never transferred (checked before posting). `before` travels
+  with the job and comes back, so the main thread keeps no extra copy.
+- **Progress**: operation label, phase, mesh path / index / count, vertices
+  done / total of the phase, overall percent (meshes weighted by vertex
+  count; never goes backwards; ends at 100). Throttled to one message per
+  50 ms.
+- **Cancel**: `signal.abort()` → `cancel`; the worker answers `cancelled` at its
+  next slice. No answer within `cancelTimeoutMs` (500 ms) → the worker is
+  terminated and replaced on the next job. A result that arrives while
+  cancelling, or a cancel between the result and applying it, counts as
+  cancelled. Cancelled → no write, no step.
+- **Checks on every result** (`checkJobResult`): right mesh, same array types,
+  lengths, layouts and bone count, sorted in-range `changed` list, every
+  changed vertex fully valid, every unlisted vertex identical to `before`.
+  Then `history.apply` re-checks identity, the fingerprint and that the mesh
+  still holds `before` (an undo or a paint during the job → refused).
+- **Failures** (worker error event, unreadable message, failed post, error from
+  the job, malformed result, `jobTimeoutMs` with no answer) → `{ status:
+  "error" }`, no write, no step; a broken worker is replaced.
+- **Concurrency**: one job per geometry at a time (`isBusy`); another job on it
+  is refused at once; different meshes may run at the same time.
+- **Fallback**: no `Worker` (or it can't be created) → the same job code runs
+  on the main thread behind a MessageChannel, still in 8 ms slices.
+
+Main-thread work per job, still on the main thread with a real worker: copying
+the skin (one block copy) and positions, checking the result, and the
+history's commit and fingerprints — O(n), about 70 ms for 160,000 vertices.
