@@ -74,7 +74,7 @@ export function collectSkinnedMeshes(root: Object3D): { mesh: SkinnedMesh; key: 
 
 // ---------- reading attributes (regular or interleaved) ----------
 
-interface AttrLike {
+export interface AttrLike {
   array?: unknown;
   itemSize: number;
   normalized: boolean;
@@ -84,7 +84,7 @@ interface AttrLike {
   data?: { array: unknown; stride: number };
 }
 
-interface View {
+export interface View {
   array: AnyTyped;
   layout: SkinLayout;
   stride: number;
@@ -93,7 +93,7 @@ interface View {
 }
 
 /** A readable view of an attribute, or the reason it can't be read. */
-function viewOf(attr: AttrLike): View | string {
+export function viewOf(attr: AttrLike): View | string {
   const inter = !!attr.isInterleavedBufferAttribute;
   const array = inter ? attr.data?.array : attr.array;
   const kind = arrayKind(array);

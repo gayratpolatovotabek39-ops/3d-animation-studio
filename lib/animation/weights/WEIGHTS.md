@@ -90,3 +90,32 @@ Regular and interleaved attributes are read; extra glTF sets appear as
 
 A vertex is **valid** when it has no error and no warning. `badVertices`
 marks each vertex 0 (fine), 1 (warning) or 2 (error) for the overlay.
+
+## Repairs (`repair.ts`, `topology.ts`)
+
+Flow: `extractSkin` (copy = backup) → `repairSkin` (pure, on Float64 copies)
+→ `commitRepairs` (all meshes or none) → `restoreSkin` (back to a backup).
+
+Per vertex, a step either gives a **fully valid** result (finite, ≥ 0, real
+bones, no bone twice, sum 1 in the attribute's own type) or the vertex stays
+**byte-identical** and is listed in `unrepaired` with the reason. Only touched
+vertices are re-encoded; every one is checked again after encoding, and an
+invalid one aborts the whole repair (a bug guard).
+
+| Step | Does | Leaves unchanged (reported) |
+|---|---|---|
+| `removeInvalid` | drops NaN / ±Infinity / negative weights and influences on bones that don't exist; merges a bone listed twice; empty slots become bone 0 / weight 0; normalizes | a vertex with no valid influence left |
+| `normalize` | scales to sum 1 (exact integer sum for Uint8/16); skips vertices already exact (floats: within 1e-6) | invalid values or indices; zero weights |
+| `limit` | keeps the N strongest (ties: lower bone), normalizes | invalid values or indices |
+| `zeroFromNeighbours` | a vertex with all-zero weights (or left with none by `removeInvalid`) takes the weights of a **twin** (same position, valid), else a ring-weighted (1/ring) blend of **valid** vertices within `maxRings` edges (default 2), needing at least `minNeighbours` (default 2); top 4 bones, normalized | fewer reliable neighbours than that; no bone is ever guessed |
+
+Evidence for zero repair is taken from the state before that pass, from fully
+valid vertices only, so a vertex repaired in the pass never feeds another one
+(order-independent and deterministic). A selection (`vertices`) limits what
+changes; vertices outside it can still be evidence.
+
+`commitRepairs` checks first that each mesh still has the same layout, count
+and **the same values as the backup** (nothing painted it since); otherwise it
+throws and writes nothing. It writes only changed vertices, into the original
+arrays (regular or interleaved), then sets `needsUpdate`. If anything throws
+while writing, every mesh already written is put back from its backup.
