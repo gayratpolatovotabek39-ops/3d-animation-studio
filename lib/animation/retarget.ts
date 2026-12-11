@@ -92,8 +92,10 @@ const LIMBS: [RegExp, string][] = [
 ];
 const SKIP = /^(end|top|nub|tip|target|pole|ik|twist|roll|thumb\d*|index\d*|middle\d*|ring\d*|pinky\d*|finger\d*)$/;
 
-/** "mixamorig:LeftForeArm", "UpperArmL", "thigh.L", "Bip01 L Thigh" → body part key. */
+/** "mixamorig:LeftForeArm", "UpperArmL", "thigh.L", "Bip01 L Thigh", "CC_Base_L_Thigh" → body part key. */
 export function boneKey(name: string): string | null {
+  // Character Creator / iClone rigs have no plain neck bone: the first neck twist is the neck.
+  if (/neck_?twist_?0?1$/i.test(name)) return "neck";
   const tokens = name
     .replace(/^mixamorig\d*:?/i, "")
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -102,7 +104,7 @@ export function boneKey(name: string): string | null {
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     // Rig prefixes ("Base_Human003…") and node numbers ("…_02") say nothing about the body part.
-    .filter((t) => t && !/^\d+$/.test(t) && !/^(def|org|mch|bip\d*|armature|bone|jnt|j|base|human\d*|char(acter)?\d*)$/.test(t));
+    .filter((t) => t && !/^\d+$/.test(t) && !/^(def|org|mch|bip\d*|armature|bone|jnt|j|base|human\d*|char(acter)?\d*|cc|rl)$/.test(t));
   if (!tokens.length || tokens.some((t) => SKIP.test(t))) return null;
   let side = "";
   const body = tokens.filter((t) => {
@@ -113,7 +115,7 @@ export function boneKey(name: string): string | null {
   const part = body.join("");
   if (!part) return null;
   if (!side) {
-    if (/^(hips|pelvis)$/.test(part)) return "hips";
+    if (/^(hips?|pelvis)$/.test(part)) return "hips"; // "Hip": Character Creator
     if (/^(spine\d*|abdomen|chest|upperchest|torso|waist|ribcage)$/.test(part)) return "spine";
     if (/^neck\d*$/.test(part)) return "neck";
     if (part === "head") return "head";
