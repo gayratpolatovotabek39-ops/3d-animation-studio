@@ -24,6 +24,7 @@ import type {
   ClothSettings,
   FingerPose,
   LookSettings,
+  FaceSettings,
   OutlinerFolder,
   ShapeDeform,
   EditMesh,
@@ -82,6 +83,8 @@ interface SceneState {
   setFingers: (id: string, fingers: FingerPose | null) => void;
   /** Model-only: head / eye tracking (null = off). */
   setLook: (id: string, look: LookSettings | null) => void;
+  /** Model-only: facial animation (null = off). */
+  setFace: (id: string, face: FaceSettings | null) => void;
   /** Hand-placed bones, their keys and saved bone animations (any object). */
   setBones: (id: string, patch: Partial<Pick<SceneObject, "boneChains" | "boneKeys" | "boneAnims">>) => void;
   /** Mesh-only: Edit Mode mesh (null = back to the plain shape). */
@@ -246,6 +249,7 @@ export const useSceneStore = create<SceneState>()((set) => ({
   setCloth: (id, cloth) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, cloth })))),
   setFingers: (id, fingers) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, fingers })))),
   setLook: (id, look) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, look })))),
+  setFace: (id, face) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, face })))),
   setBones: (id, patch) => set((s) => patchObject(s, id, (obj) => ({ ...obj, ...patch }) as SceneObject)),
   setEditMesh: (id, editMesh) => set((s) => patchObject(s, id, onlyMesh((obj) => ({ ...obj, editMesh })))),
   setDeform: (id, deform) => set((s) => patchObject(s, id, onlyMesh((obj) => ({ ...obj, deform })))),

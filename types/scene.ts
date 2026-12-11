@@ -542,6 +542,8 @@ export interface ModelObject extends BaseObject {
   fingers?: FingerPose | null;
   /** 👀 Head, neck and eyes turn towards where the character looks (absent = off). */
   look?: LookSettings | null;
+  /** 🙂 Facial animation: expressions on the timeline + blinking (absent = off). */
+  face?: FaceSettings | null;
 }
 
 /**
@@ -716,4 +718,42 @@ export interface LookSettings {
   life: number;
   /** While standing still, look at the nearest character in front (talking). */
   autoNearby: boolean;
+}
+
+/**
+ * 🙂 Facial animation (plain JSON). Expressions are mixes of named face
+ * channels (ARKit-style: jawOpen, mouthSmileLeft…); each character's face rig
+ * maps the channels onto its own morph targets and/or facial bones.
+ */
+export interface FaceExpression {
+  /** Built-in id ("happy"…) to override a preset, or a new id for a custom one. */
+  id: string;
+  name: string;
+  /** Channel name → 0–1. Missing channels are 0. */
+  values: Record<string, number>;
+}
+
+/** From this frame on the face shows this mix of expressions (0–1 each). Between keys it blends smoothly. */
+export interface FaceKey {
+  id: string;
+  frame: number;
+  mix: Record<string, number>;
+}
+
+export interface BlinkSettings {
+  enabled: boolean;
+  /** Blinks per minute (people: ~10–20). */
+  perMinute: number;
+  /** Seconds one blink takes. */
+  duration: number;
+}
+
+export interface FaceSettings {
+  enabled: boolean;
+  /** 0–1: overall strength of the expressions. */
+  strength: number;
+  keys: FaceKey[];
+  blink: BlinkSettings;
+  /** Edited presets and the user's own expressions (saved with the project). */
+  library: FaceExpression[];
 }
