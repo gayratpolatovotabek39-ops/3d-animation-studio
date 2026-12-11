@@ -52,6 +52,7 @@ import { applyBoneMoves, mirrorBoneName } from "@/lib/animation/boneMoves";
 import type { BoneChain, Vec3 } from "@/types/scene";
 import type { WeightOverrideRef } from "@/lib/animation/weights/types";
 import { applyWeightOverride, overrideRecipe, type OverrideStatus } from "@/lib/animation/weights/override";
+import { weightColor } from "@/lib/animation/weights/colors";
 
 /**
  * 🦴 Bone studio: a full-screen, Blender-like editor for a model's bones.
@@ -99,12 +100,6 @@ const SPHERE = new SphereGeometry(1, 12, 8);
 const AXES: Record<"x" | "y" | "z", Vector3> = { x: new Vector3(1, 0, 0), y: new Vector3(0, 0, -1), z: new Vector3(0, 1, 0) };
 const COL = { body: 0xb0b0b0, chain: 0x7bd88f, own: 0x8a8f99, sel: 0xffd27a, near: 0xf39c35, pose: 0x5a7fb0, poseSel: 0x8fe3ff };
 
-/** Blender's weight colours: 0 blue → cyan → green → yellow → 1 red. */
-function weightColor(w: number): [number, number, number] {
-  const c = [[0, 0, 1], [0, 1, 1], [0, 1, 0], [1, 1, 0], [1, 0, 0]];
-  const x = Math.max(0, Math.min(0.9999, w)) * 4, i = Math.floor(x), f = x - i, a = c[i], b = c[i + 1];
-  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
-}
 
 /** Uzbek name of a body bone: the joints it runs between. */
 export function bodyBoneLabel(i: number) {

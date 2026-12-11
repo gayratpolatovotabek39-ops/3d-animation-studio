@@ -304,3 +304,41 @@ saved. Saving the bone studio builds the override from the current skin
 against the base copy (`buildOverride`); nothing changed → no override.
 `history.seedOriginal(mesh, base)` makes Restore Original go back to the base
 skin when the mesh was loaded with an override.
+
+## Visualization (`visualize.ts`, `colors.ts`)
+
+`WeightVisualizer(meshes)` → `show()`, `setOptions({ mode, bone, range,
+showProblems, seamThreshold })`, `restore()`, `invalidate()`, `setMeshes()`,
+`dispose()`.
+
+| Mode | Shows |
+|---|---|
+| `boneWeight` | weight of the selected bone, Blender gradient (blue 0 → cyan → green → yellow → red 1) |
+| `distribution` | how many bones move the vertex (1 blue, 2 green, 3 yellow, 4 red), darker when spread out |
+| `dominant` | the strongest bone's colour (golden-angle hues), darker when it has less weight |
+| `heatmap` | selected bone: below `range[0]` blue, inside green → yellow, above `range[1]` red |
+| `problems` | grey, with invalid (magenta-red), zero (black), not normalized (orange), too many influences (violet), duplicate bone (white) |
+| `seams` | orange where the weight distribution differs from a neighbour's by ≥ `seamThreshold` (half L1 distance; edges and seam twins, not across disconnected parts) |
+
+`showProblems` draws the problem colours over any mode.
+
+- **GPU**: one `MeshLambertMaterial` per mesh patched with `onBeforeCompile`
+  (as wind / cloth do); the colour is worked out in the vertex shader from the
+  mesh's own `skinIndex` / `skinWeight` after skinning, so it follows
+  animation. Every mode, bone, range and threshold is a uniform: one shader
+  program for all modes (checked in Chrome / WebGL2, SwiftShader: no shader
+  errors, one program, expected colours).
+- **Per-vertex data** the GPU cannot work out (validator problem flags, seam
+  strength) goes into an RGBA8 `DataTexture` (2048 wide, read by
+  `texelFetch(gl_VertexID)`) — no attribute is added to the geometry, nothing
+  copied. 4 MB for 1 M vertices. Computed once per mode in 8 ms slices.
+- Vertices whose weights sum to 0 / NaN / Infinity would be skinned to the
+  origin; the visualizer draws them at their rest position so their problem
+  colour shows where they are (display only).
+- Colours are sRGB display colours (converted to linear in the shader), the
+  same numbers as `weightColor` / `problemColor` / `boneHue` in TypeScript;
+  `rigStudio.ts` now imports `weightColor` from here.
+- Read-only: skin arrays, geometry, skeleton and WeightHistory are never
+  written. `restore()` puts the exact original material (or material array)
+  back; `dispose()` also frees the materials and textures it created.
+  After a repair / undo, `invalidate()` recomputes the per-vertex data.

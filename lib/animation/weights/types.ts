@@ -120,6 +120,8 @@ export interface ValidationReport {
   truncated: boolean;
   /** Per mesh (MeshKey.path), per vertex: 0 fine, 1 warning, 2 error. For the viewport overlay. */
   badVertices: Record<string, Uint8Array>;
+  /** Per mesh (MeshKey.path), per vertex: problem bits (colors.ts PROBLEM) — what the problem view shows. */
+  vertexFlags: Record<string, Uint8Array>;
 }
 
 // ---------- repair data ----------

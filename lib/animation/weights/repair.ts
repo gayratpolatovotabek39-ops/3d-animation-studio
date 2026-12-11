@@ -336,7 +336,11 @@ export function decodeSkin(data: SkinData) {
   const I = new Float64Array(n * INFLUENCES);
   const W = new Float64Array(n * INFLUENCES);
   for (let i = 0; i < I.length; i++) I[i] = data.index[i];
-  for (let v = 0; v < n; v++) readWeightsAt(data.weight, data.weightLayout, v * INFLUENCES, W.subarray(v * INFLUENCES, v * INFLUENCES + INFLUENCES));
+  // Same values as readWeights (q / max for normalized integers), without a per-vertex view.
+  const max = data.weightLayout.normalized ? unsignedMax(data.weightLayout.kind) : 0;
+  const src = data.weight;
+  if (max > 0) for (let i = 0; i < W.length; i++) W[i] = src[i] / max;
+  else for (let i = 0; i < W.length; i++) W[i] = src[i];
   return { I, W };
 }
 

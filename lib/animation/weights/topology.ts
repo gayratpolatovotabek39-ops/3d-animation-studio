@@ -36,10 +36,9 @@ interface PosLike {
   getZ(i: number): number;
 }
 
-/** Pairs (a, b) → sorted, de-duplicated rows (CSR), in steps. */
-function* csr(count: number, pairs: number[], phase: string, index: number, of: number): Steps<{ start: Int32Array; list: Int32Array }> {
+/** Pairs (a, b) — the first `P` entries of `pairs` — → sorted, de-duplicated rows (CSR), in steps. */
+function* csr(count: number, pairs: ArrayLike<number>, phase: string, index: number, of: number, P = pairs.length): Steps<{ start: Int32Array; list: Int32Array }> {
   const deg = new Int32Array(count + 1);
-  const P = pairs.length;
   for (let i = 0; i < P; i += 2) {
     if (i % (CHUNK * 8) === 0) yield tick(phase, index, of, i / 2, P);
     deg[pairs[i] + 1]++;
@@ -107,21 +106,28 @@ export function* topologySteps(P: ArrayLike<number>, index: ArrayLike<number> | 
   const Y = (v: number) => P[v * 3 + 1];
   const Z = (v: number) => P[v * 3 + 2];
 
-  // Edges from triangles (indexed, or every 3 vertices).
-  const pairs: number[] = [];
+  // Edges from triangles (indexed, or every 3 vertices), into a preallocated array (12 entries per triangle at most).
+  const triCount = Math.floor((index ? index.length : n) / 3);
+  const pairs = new Int32Array(triCount * 12);
+  let pc = 0;
+  const edge = (a: number, b: number) => {
+    pairs[pc++] = a;
+    pairs[pc++] = b;
+    pairs[pc++] = b;
+    pairs[pc++] = a;
+  };
   const tri = (a: number, b: number, c: number) => {
     if (a >= n || b >= n || c >= n || a < 0 || b < 0 || c < 0) return;
-    if (a !== b) pairs.push(a, b, b, a);
-    if (b !== c) pairs.push(b, c, c, b);
-    if (c !== a) pairs.push(c, a, a, c);
+    if (a !== b) edge(a, b);
+    if (b !== c) edge(b, c);
+    if (c !== a) edge(c, a);
   };
-  const triCount = Math.floor((index ? index.length : n) / 3);
   for (let t = 0; t < triCount; t++) {
     if (t % CHUNK === 0) yield tick("topology: triangles", 0, 7, t, triCount);
     if (index) tri(index[t * 3], index[t * 3 + 1], index[t * 3 + 2]);
     else tri(t * 3, t * 3 + 1, t * 3 + 2);
   }
-  const e = yield* csr(n, pairs, "topology: edges", 1, 7);
+  const e = yield* csr(n, pairs, "topology: edges", 1, 7, pc);
 
   // Twins: hash positions into cells of size eps, compare within the cell and its neighbours.
   let eps = weldEps;
@@ -138,37 +144,47 @@ export function* topologySteps(P: ArrayLike<number>, index: ArrayLike<number> | 
     const diag = n ? Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) : 0;
     eps = Math.max(Number.isFinite(diag) ? diag * 1e-6 : 0, 1e-12);
   }
-  // Cells keyed by a numeric hash of their coordinates; a collision only adds distance checks.
+  // Cells of size 4·eps keyed by a numeric hash (a collision only adds distance checks). A point
+  // within eps of v is in v's cell or in the neighbour cell on a side v is within eps of — so only
+  // those cells are searched (about 3.4 on average instead of 27).
+  const size = 4 * eps;
   const cells = new Map<number, number[]>();
   const cellKey = (cx: number, cy: number, cz: number) => Math.imul(cx | 0, 73856093) ^ Math.imul(cy | 0, 19349663) ^ Math.imul(cz | 0, 83492791);
   const FINE = CHUNK / 4;
   for (let v = 0; v < n; v++) {
     if (v % FINE === 0) yield tick("topology: grid", 2, 7, v, n);
     if (!Number.isFinite(X(v) + Y(v) + Z(v))) continue;
-    const k = cellKey(Math.floor(X(v) / eps), Math.floor(Y(v) / eps), Math.floor(Z(v) / eps));
+    const k = cellKey(Math.floor(X(v) / size), Math.floor(Y(v) / size), Math.floor(Z(v) / size));
     const list = cells.get(k);
     if (list) list.push(v);
     else cells.set(k, [v]);
   }
   const tw: number[] = [];
   const eps2 = eps * eps;
-  const seenCell = new Set<number>();
+  const keys: number[] = [];
+  const nearSide = (p: number) => {
+    const c = Math.floor(p / size);
+    const f = p - c * size;
+    return f < eps ? -1 : f > size - eps ? 1 : 0;
+  };
   for (let v = 0; v < n; v++) {
     if (v % FINE === 0) yield tick("topology: twins", 3, 7, v, n);
-    if (!Number.isFinite(X(v) + Y(v) + Z(v))) continue;
-    const cx = Math.floor(X(v) / eps), cy = Math.floor(Y(v) / eps), cz = Math.floor(Z(v) / eps);
-    seenCell.clear();
-    for (let dx = -1; dx <= 1; dx++)
-      for (let dy = -1; dy <= 1; dy++)
-        for (let dz = -1; dz <= 1; dz++) {
+    const x = X(v), y = Y(v), z = Z(v);
+    if (!Number.isFinite(x + y + z)) continue;
+    const cx = Math.floor(x / size), cy = Math.floor(y / size), cz = Math.floor(z / size);
+    const nx = nearSide(x), ny = nearSide(y), nz = nearSide(z);
+    keys.length = 0;
+    for (const dx of nx ? [0, nx] : [0])
+      for (const dy of ny ? [0, ny] : [0])
+        for (const dz of nz ? [0, nz] : [0]) {
           const key = cellKey(cx + dx, cy + dy, cz + dz);
-          if (seenCell.has(key)) continue; // two neighbour cells hashing alike: visit once
-          seenCell.add(key);
+          if (keys.includes(key)) continue; // two cells hashing alike: visit once
+          keys.push(key);
           const list = cells.get(key);
           if (!list) continue;
           for (const u of list) {
             if (u === v) continue;
-            const ddx = X(u) - X(v), ddy = Y(u) - Y(v), ddz = Z(u) - Z(v);
+            const ddx = X(u) - x, ddy = Y(u) - y, ddz = Z(u) - z;
             if (ddx * ddx + ddy * ddy + ddz * ddz <= eps2) tw.push(v, u);
           }
         }

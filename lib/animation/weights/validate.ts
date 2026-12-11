@@ -9,6 +9,8 @@
 import type { BufferGeometry, Object3D, SkinnedMesh } from "three";
 import { INFLUENCES, DEFAULT_TOLERANCES } from "./types";
 import type { MeshKey, MeshSummary, Severity, SkinLayout, Tolerances, ValidationReport, WeightIssue, WeightIssueKind } from "./types";
+import { PROBLEM } from "./colors";
+import { CHUNK, type Steps, drain, tick } from "./progress";
 import { type AnyTyped, arrayKind, indexLayoutProblem, maxIndexFor, readWeightsAt, unsignedMax, weightLayoutProblem } from "./numeric";
 
 export interface ValidateOptions {
@@ -140,16 +142,24 @@ export function validateModel(root: Object3D, options: ValidateOptions = {}): Va
 
 /** Validate the given meshes (keys from {@link collectSkinnedMeshes}). Read-only. */
 export function validateMeshes(list: { mesh: SkinnedMesh; key: MeshKey }[], options: ValidateOptions = {}): ValidationReport {
+  return drain(validateMeshesSteps(list, options));
+}
+
+/** {@link validateMeshes} as steps (yields every CHUNK vertices; see progress.ts). */
+export function* validateMeshesSteps(list: { mesh: SkinnedMesh; key: MeshKey }[], options: ValidateOptions = {}): Steps<ValidationReport> {
   const tol: Tolerances = { ...DEFAULT_TOLERANCES, ...options.tolerances };
   const sink = new Sink(options.maxIssues ?? 5000);
   const meshes: MeshSummary[] = [];
   const badVertices: Record<string, Uint8Array> = {};
+  const vertexFlags: Record<string, Uint8Array> = {};
   if (!list.length)
     sink.add({ mesh: null, vertex: null, bone: null, slot: null, kind: "no-skinned-mesh", severity: "info", value: "0 skinned meshes", fix: FIX["no-skinned-mesh"] });
-  for (const { mesh, key } of list) {
-    const r = validateOne(mesh, key, tol, sink);
+  for (let i = 0; i < list.length; i++) {
+    const { mesh, key } = list[i];
+    const r = yield* validateOne(mesh, key, tol, sink, i, list.length);
     meshes.push(r.summary);
     badVertices[key.path] = r.bad;
+    vertexFlags[key.path] = r.flags;
   }
   return {
     meshes,
@@ -163,14 +173,28 @@ export function validateMeshes(list: { mesh: SkinnedMesh; key: MeshKey }[], opti
     issues: sink.issues,
     truncated: sink.truncated,
     badVertices,
+    vertexFlags,
   };
 }
 
-function validateOne(mesh: SkinnedMesh, key: MeshKey, tol: Tolerances, sink: Sink) {
+/** Problem bit of each issue kind (vertex flags, see colors.ts PROBLEM). */
+const FLAG_OF: Partial<Record<WeightIssueKind, number>> = {
+  nan: PROBLEM.invalid,
+  infinite: PROBLEM.invalid,
+  negative: PROBLEM.invalid,
+  "bad-bone-index": PROBLEM.invalid,
+  "zero-sum": PROBLEM.zero,
+  "bad-sum": PROBLEM.nonNormalized,
+  "too-many-influences": PROBLEM.tooMany,
+  "duplicate-bone": PROBLEM.duplicate,
+};
+
+function* validateOne(mesh: SkinnedMesh, key: MeshKey, tol: Tolerances, sink: Sink, meshIndex: number, meshCount: number): Steps<{ summary: MeshSummary; bad: Uint8Array; flags: Uint8Array }> {
   const geo = mesh.geometry as BufferGeometry | undefined;
   const pos = geo?.getAttribute?.("position") as AttrLike | undefined;
   const n = pos ? pos.count : 0;
   const bad = new Uint8Array(n);
+  const flags = new Uint8Array(n);
   const summary: MeshSummary = { mesh: key, vertices: n, validVertices: 0, checked: false, boneCount: 0, weightLayout: null, indexLayout: null };
 
   const meshIssue = (kind: WeightIssueKind, severity: Severity, value: number | string, fix = FIX[kind]) =>
@@ -178,7 +202,7 @@ function validateOne(mesh: SkinnedMesh, key: MeshKey, tol: Tolerances, sink: Sin
 
   if (!geo || !pos) {
     meshIssue("malformed", "error", "no position attribute");
-    return { summary, bad };
+    return { summary, bad, flags };
   }
 
   // Skeleton.
@@ -210,13 +234,13 @@ function validateOne(mesh: SkinnedMesh, key: MeshKey, tol: Tolerances, sink: Sin
   const sw = geo.getAttribute("skinWeight") as AttrLike | undefined;
   if (!si) meshIssue("missing-skinIndex", "error", "no skinIndex attribute");
   if (!sw) meshIssue("missing-skinWeight", "error", "no skinWeight attribute");
-  if (!si || !sw) return { summary, bad };
+  if (!si || !sw) return { summary, bad, flags };
 
   const iv = viewOf(si);
   const wv = viewOf(sw);
   if (typeof iv === "string") meshIssue("malformed", "error", `skinIndex: ${iv}`);
   if (typeof wv === "string") meshIssue("malformed", "error", `skinWeight: ${wv}`);
-  if (typeof iv === "string" || typeof wv === "string") return { summary, bad };
+  if (typeof iv === "string" || typeof wv === "string") return { summary, bad, flags };
   summary.indexLayout = iv.layout;
   summary.weightLayout = wv.layout;
 
@@ -225,7 +249,7 @@ function validateOne(mesh: SkinnedMesh, key: MeshKey, tol: Tolerances, sink: Sin
   if (ip) meshIssue("bad-format", "error", `skinIndex: ${ip}`);
   if (wp) meshIssue("bad-format", "error", `skinWeight: ${wp}`);
   // Without 4 components per vertex the slots can't be told apart.
-  if (iv.layout.itemSize !== INFLUENCES || wv.layout.itemSize !== INFLUENCES) return { summary, bad };
+  if (iv.layout.itemSize !== INFLUENCES || wv.layout.itemSize !== INFLUENCES) return { summary, bad, flags };
   if (!ip && boneCount > maxIndexFor(iv.layout.kind) + 1)
     meshIssue("bad-format", "error", `${boneCount} bones, but ${iv.layout.kind} indices stop at ${maxIndexFor(iv.layout.kind)}`);
   if (iv.count !== n) meshIssue("count-mismatch", "error", `skinIndex has ${iv.count} vertices, position has ${n}`);
@@ -247,10 +271,13 @@ function validateOne(mesh: SkinnedMesh, key: MeshKey, tol: Tolerances, sink: Sin
   const ew = new Float64Array(64);
 
   for (let v = 0; v < count; v++) {
+    if (v % CHUNK === 0) yield tick(`validate ${key.path}`, meshIndex, meshCount, v, count);
     let rank = -1;
     const issue = (kind: WeightIssueKind, severity: Severity, value: number | string, bone: number | null, slot: number | null) => {
       sink.add({ mesh: key, vertex: v, bone, slot, kind, severity, value, fix: FIX[kind] });
       if (SEV_RANK[severity] > rank) rank = SEV_RANK[severity];
+      // Weighted problems only: an empty slot's bad index is a warning but changes nothing on screen.
+      if (severity !== "info" && !(kind === "bad-bone-index" && severity === "warning")) flags[v] |= FLAG_OF[kind] ?? 0;
     };
     readWeightsAt(wv.array, wv.layout, v * wv.stride + wv.offset, w);
     const io = v * iv.stride + iv.offset;
@@ -316,6 +343,9 @@ function validateOne(mesh: SkinnedMesh, key: MeshKey, tol: Tolerances, sink: Sin
     else summary.validVertices++;
   }
   // Vertices past the shortest attribute were not checked.
-  for (let v = count; v < n; v++) bad[v] = 2;
-  return { summary, bad };
+  for (let v = count; v < n; v++) {
+    bad[v] = 2;
+    flags[v] |= PROBLEM.invalid;
+  }
+  return { summary, bad, flags };
 }
