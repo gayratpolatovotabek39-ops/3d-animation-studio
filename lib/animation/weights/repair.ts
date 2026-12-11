@@ -56,7 +56,7 @@ export interface RepairResult {
 
 // ---------- copying in and out ----------
 
-interface SkinViews {
+export interface SkinViews {
   index: View;
   weight: View;
   boneCount: number;
@@ -84,7 +84,7 @@ export function skinViews(mesh: SkinnedMesh): SkinViews | string {
   return { index: iv, weight: wv, boneCount };
 }
 
-const compactCopy = (v: View) => {
+export const compactCopy = (v: View) => {
   const out = new (v.array.constructor as new (n: number) => typeof v.array)(v.count * INFLUENCES);
   for (let i = 0; i < v.count; i++) for (let k = 0; k < INFLUENCES; k++) out[i * INFLUENCES + k] = v.array[i * v.stride + v.offset + k];
   return out;
@@ -391,7 +391,7 @@ function storedIntSum(data: SkinData, v: number) {
 
 // ---------- writing back ----------
 
-const sameLayout = (a: SkinLayout, b: SkinLayout) => a.kind === b.kind && a.normalized === b.normalized;
+export const sameLayout = (a: SkinLayout, b: SkinLayout) => a.kind === b.kind && a.normalized === b.normalized;
 
 function writeVertices(view: View, src: ArrayLike<number>, verts: ArrayLike<number>) {
   for (let i = 0; i < verts.length; i++) {
@@ -400,7 +400,7 @@ function writeVertices(view: View, src: ArrayLike<number>, verts: ArrayLike<numb
   }
 }
 
-function markUpdated(mesh: SkinnedMesh) {
+export function markUpdated(mesh: SkinnedMesh) {
   const g = mesh.geometry;
   for (const name of ["skinIndex", "skinWeight"]) {
     const a = g.getAttribute(name) as AttrLike & { needsUpdate: boolean; data?: { needsUpdate: boolean } };

@@ -164,3 +164,43 @@ with no mirror. Vertices on the plane are not changed.
 
 Both return a `RepairResult`: commit, stale check, rollback and restore are
 the same as for the other repairs.
+
+## History (`history.ts`)
+
+`WeightHistory` — Undo / Redo / Restore Original for every repair (Normalize,
+Limit, Remove Invalid, Zero-weight repair, Smooth, Mirror). Plain class in
+module memory, never in Zustand (it holds mesh and array references).
+
+`apply(label, [{ mesh, result }])` commits repair results (all meshes or
+none) and records one step; `undo()`, `redo()`, `restoreOriginal()`.
+
+**Memory**
+- A step stores only the vertices it changed: their ids and their old and new
+  skinIndex / skinWeight values in the attribute's own type
+  (bytes = 4 + 2 × 4 × index size + 2 × 4 × weight size per vertex).
+- Each mesh's full original skin is copied once, the first time a step
+  touches it; it is never evicted and is what Restore Original writes.
+- Limits: `maxSteps` (default 50) and `maxBytes` (default 256 MB, steps
+  only), adjustable with `setLimits`; the oldest undo steps go first, then the
+  furthest redo steps. A single step larger than `maxBytes` is applied but
+  clears the history (`lastStepDropped`), since older steps could no longer be
+  chained to it; Restore Original still works.
+
+**Safety**
+- Identity: the mesh must still have the geometry, skin attribute objects and
+  arrays (or interleaved buffers) it had when first recorded, with the same
+  layout and vertex count. Otherwise every operation refuses — also a forced
+  restore.
+- External changes: after each history write the skin is fingerprinted
+  (64-bit FNV over the exact bytes). If it differs (painting, re-rigging…),
+  apply / undo / redo / restore throw `HistoryConflict` (with the mesh paths)
+  and write nothing. `acceptExternalChanges()` clears the steps and keeps the
+  originals; `restoreOriginal({ force: true })` overwrites the outside changes
+  (recorded as an undoable step).
+- Undo / redo also check that the step's vertices hold exactly what the step
+  left (catches the case a fingerprint can't, e.g. after a forced restore).
+- Writes reach every mesh of a step or none (rolled back on any error), and
+  the undo / redo lists only move after a successful write. `apply` builds
+  the step before committing, so a failed commit records nothing.
+- Restore Original is itself a step (undoable) and restores the original
+  bytes exactly, NaN and invalid indices included.
