@@ -84,6 +84,8 @@ export interface SessionState {
   validating: boolean;
   /** A running repair: its label and latest progress. */
   job: { label: string; progress: JobProgress | null } | null;
+  /** The saved repairs are being built: repairs, undo and redo wait (the save must match what is recorded as saved). */
+  saving: boolean;
   /** Last finished operation, for the user. */
   last: { label: string; changed: number; unrepaired: number; reasons: string[] } | null;
   error: string | null;
@@ -93,7 +95,8 @@ export interface SessionState {
   canRedo: boolean;
   undoLabel: string | null;
   redoLabel: string | null;
-  viz: VizOptions & { shown: boolean };
+  /** preparing: the visualizer is computing per-vertex data (seams, problems) — can take seconds on large meshes. */
+  viz: VizOptions & { shown: boolean; preparing: boolean };
 }
 
 export class WeightRepairSession {
@@ -189,6 +192,7 @@ export class WeightRepairSession {
       report: prev?.report ?? null,
       validating: prev?.validating ?? false,
       job: prev?.job ?? null,
+      saving: this.savingNow,
       last: prev?.last ?? null,
       error: prev?.error ?? null,
       ...p,
@@ -198,7 +202,7 @@ export class WeightRepairSession {
       canRedo: this.history.canRedo(),
       undoLabel: info.undo.at(-1)?.label ?? null,
       redoLabel: info.redo[0]?.label ?? null,
-      viz: { ...this.visualizer.options, shown: this.visualizer.isShown },
+      viz: { ...this.visualizer.options, shown: this.visualizer.isShown, preparing: this.vizPreparing > 0 },
     };
   }
 
@@ -249,8 +253,21 @@ export class WeightRepairSession {
 
   /** After the weights changed: refresh the report and the per-vertex view data. */
   private async refresh() {
-    await this.visualizer.invalidate();
+    await this.vizTask(() => this.visualizer.invalidate());
     await this.validate();
+  }
+
+  /** Visualizer work that may take a while: shown as "preparing" while it runs. */
+  private vizPreparing = 0;
+  private async vizTask(f: () => Promise<void>) {
+    this.vizPreparing++;
+    this.update({});
+    try {
+      await f();
+    } finally {
+      this.vizPreparing--;
+      this.update({});
+    }
   }
 
   // ---------- repairs ----------
@@ -264,7 +281,9 @@ export class WeightRepairSession {
       case "removeInvalid":
         return { kind: "repair", steps: ["removeInvalid"] };
       case "zero":
-        return { kind: "repair", steps: ["zeroFromNeighbours"] };
+        // With Remove Invalid in the same job: a vertex left with no valid influence (NaN, negative, bad
+        // indices) is then repaired from its neighbours too — run alone, zero repair only sees all-zero ones.
+        return { kind: "repair", steps: ["removeInvalid", "zeroFromNeighbours"] };
       case "smooth":
         return { kind: "smooth", options: { strength: p.smoothStrength, iterations: p.smoothIterations } };
       case "mirror":
@@ -274,7 +293,7 @@ export class WeightRepairSession {
 
   /** Run a repair on the selected meshes in the background; one undo step when it finishes. */
   async run(kind: RepairKind, params: RepairParams = DEFAULT_PARAMS) {
-    if (this.disposed || this.state.job) return;
+    if (this.disposed || this.state.job || this.historyBusy || this.savingNow) return;
     const items = this.targets();
     if (!items.length) return this.update({ error: "No mesh selected." });
     const label = kind === "limit" ? `${REPAIR_LABELS.limit} (${params.limit})` : REPAIR_LABELS[kind];
@@ -294,9 +313,9 @@ export class WeightRepairSession {
     if (this.disposed) return;
     if (res.status === "done") {
       const changed = res.results.reduce((a, r) => a + r.result.changed.length, 0);
-      const un = res.results.flatMap((r) => r.result.unrepaired.map((u) => `${r.result.key.path} #${u.vertex}: ${u.reason}`));
-      const reasons = [...new Set(res.results.flatMap((r) => r.result.unrepaired.map((u) => u.reason)))].slice(0, 5);
-      this.update({ job: null, last: { label, changed, unrepaired: un.length, reasons } });
+      const unrepaired = res.results.reduce((a, r) => a + (r.result.unrepairedCount ?? r.result.unrepaired.length), 0);
+      const reasons = [...new Set(res.results.flatMap((r) => r.result.unrepairedReasons ?? r.result.unrepaired.map((u) => u.reason)))].slice(0, 5);
+      this.update({ job: null, last: { label, changed, unrepaired, reasons } });
       if (res.step) await this.refresh();
     } else if (res.status === "cancelled") this.update({ job: null, last: { label: `${label} — cancelled`, changed: 0, unrepaired: 0, reasons: [] } });
     else this.update({ job: null, error: `${label} failed: ${res.message}` });
@@ -309,28 +328,36 @@ export class WeightRepairSession {
   // ---------- history ----------
 
   private async historyOp(name: string, f: () => unknown) {
-    if (this.state.job) return;
+    if (this.state.job || this.historyBusy || this.savingNow) return;
+    // Busy only while the history writes (a sliced restore): the refresh after it only reads, like saving.
+    this.historyBusy = true;
     try {
-      f();
-      this.update({ error: null });
-      await this.refresh();
+      await f();
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
       this.update({ error: e instanceof HistoryConflict ? `${name} refused: ${m}` : `${name} failed: ${m}` });
+      return;
+    } finally {
+      this.historyBusy = false;
     }
+    this.update({ error: null });
+    await this.refresh();
   }
+  /** An undo / redo / restore is writing (restore runs in slices on large meshes). */
+  private historyBusy = false;
+  /** buildSave() is reading the weights. */
+  private savingNow = false;
   undo = () => this.historyOp("Undo", () => this.history.undo());
   redo = () => this.historyOp("Redo", () => this.history.redo());
-  restoreOriginal = () => this.historyOp("Restore original", () => this.history.restoreOriginal());
+  restoreOriginal = () => this.historyOp("Restore original", () => drive(this.history.restoreOriginalSteps(), { isCancelled: () => false }));
 
   // ---------- visualization ----------
 
   async setViz(o: Partial<VizOptions>) {
-    await this.visualizer.setOptions(o);
-    this.update({});
+    await this.vizTask(() => this.visualizer.setOptions(o));
   }
   async showViz(on: boolean) {
-    if (on) await this.visualizer.show();
+    if (on) await this.vizTask(() => this.visualizer.show());
     else this.visualizer.restore();
     this.update({});
   }
@@ -343,11 +370,20 @@ export class WeightRepairSession {
    * The caller writes it into the asset (useAssetStore.putModel).
    */
   async buildSave(): Promise<WeightOverrideRef | undefined> {
-    if (this.state.job) throw new Error("a repair is running");
-    const ops = this.history.info().undo.map((s) => s.label);
-    const entries = this.items.filter((x) => this.bases.has(x.mesh) && !this.sharedWith.has(x.mesh)).map((x) => ({ ...x, base: this.bases.get(x.mesh)! }));
-    const built = await buildOverride(entries, this.recipe, ops.length ? ops : (this.ref?.ops ?? []));
-    return built ? { ...built.ref, src: overrideBlobUrl(built.data) } : undefined;
+    if (this.state.job || this.historyBusy) throw new Error("a repair is running");
+    if (this.savingNow) throw new Error("already saving");
+    // Nothing may change the weights until this returns: the caller then records this state as saved.
+    this.savingNow = true;
+    this.update({});
+    try {
+      const ops = this.history.info().undo.map((s) => s.label);
+      const entries = this.items.filter((x) => this.bases.has(x.mesh) && !this.sharedWith.has(x.mesh)).map((x) => ({ ...x, base: this.bases.get(x.mesh)! }));
+      const built = await buildOverride(entries, this.recipe, ops.length ? ops : (this.ref?.ops ?? []));
+      return built ? { ...built.ref, src: overrideBlobUrl(built.data) } : undefined;
+    } finally {
+      this.savingNow = false;
+      this.update({});
+    }
   }
 
   /** The asset now holds `ref` (after the caller saved it). */

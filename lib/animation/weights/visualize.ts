@@ -22,7 +22,8 @@ import { INFLUENCES } from "./types";
 import type { MeshKey, SkinData, Tolerances } from "./types";
 import { COLORS_GLSL } from "./colors";
 import { validateMeshesSteps } from "./validate";
-import { decodeSkin, extractSkin } from "./repair";
+import { extractSkin } from "./repair";
+import { unsignedMax } from "./numeric";
 import { type Topology, topologySteps, geometryArrays } from "./topology";
 import { CHUNK, Cancelled, type Steps, drive } from "./progress";
 
@@ -56,18 +57,22 @@ export const DATA_WIDTH = 2048;
  */
 export function* seamStrengthSteps(data: SkinData, topo: Topology): Steps<Uint8Array> {
   const n = data.weight.length / INFLUENCES;
-  const { I, W } = decodeSkin(data);
+  // Read in the same slices as the rest (decoding the whole mesh up front was one long pause on large meshes).
+  // Same values as decodeSkin: q / max for normalized integers.
+  const max = data.weightLayout.normalized ? unsignedMax(data.weightLayout.kind) : 0;
+  const src = data.weight;
   // Each vertex as at most 4 (bone, weight) pairs with every bone once (duplicates merged); bone −1 = empty.
-  const B = new Float64Array(n * INFLUENCES).fill(-1);
+  const B = new Float64Array(n * INFLUENCES);
   const X = new Float64Array(n * INFLUENCES);
   for (let v = 0; v < n; v++) {
     if (v % CHUNK === 0) yield { phase: "seams: weights", done: v, total: n, frac: v / n / 2 };
     const o = v * INFLUENCES;
+    B[o] = B[o + 1] = B[o + 2] = B[o + 3] = -1;
     let m = 0;
     for (let k = 0; k < INFLUENCES; k++) {
-      const w = W[o + k];
+      const w = max > 0 ? src[o + k] / max : src[o + k];
       if (!(w > 0)) continue; // zero, negative, NaN: no influence
-      const b = I[o + k];
+      const b = data.index[o + k];
       let j = 0;
       while (j < m && B[o + j] !== b) j++;
       if (j === m) {
@@ -96,7 +101,7 @@ export function* seamStrengthSteps(data: SkinData, topo: Topology): Steps<Uint8A
   };
   const out = new Uint8Array(n);
   for (let v = 0; v < n; v++) {
-    if (v % CHUNK === 0) yield { phase: "seams", done: v, total: n, frac: 0.5 + v / n / 2 };
+    if (v % (CHUNK / 4) === 0) yield { phase: "seams", done: v, total: n, frac: 0.5 + v / n / 2 };
     let m = 0;
     for (let e = topo.adjStart[v]; e < topo.adjStart[v + 1]; e++) m = Math.max(m, dist(v, topo.adj[e]));
     for (let e = topo.seamStart[v]; e < topo.seamStart[v + 1]; e++) m = Math.max(m, dist(v, topo.seam[e]));
@@ -356,7 +361,8 @@ export class WeightVisualizer {
   async invalidate() {
     for (const e of this.entries) e.flagsReady = e.seamsReady = false;
     for (const e of this.entries) e.data.fill(0);
-    await this.prepare();
+    // Hidden: recomputed when shown again (show() prepares), not after every repair.
+    if (this.shown) await this.prepare();
     for (const e of this.entries) e.texture.needsUpdate = true;
   }
 

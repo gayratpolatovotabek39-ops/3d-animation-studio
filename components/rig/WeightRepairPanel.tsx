@@ -80,7 +80,8 @@ export function WeightRepairPanel({
   const [p, setP] = useState<RepairParams>(DEFAULT_PARAMS);
   const [saving, setSaving] = useState(false);
   const [showIssues, setShowIssues] = useState(false);
-  const busy = !!st.job;
+  // While the saved repairs are being built nothing may change the weights (see session.buildSave).
+  const busy = !!st.job || st.saving;
   const rep = st.report;
   const persist = PERSIST[st.persistence];
   const anySelected = st.meshes.some((m) => m.selected);
@@ -290,14 +291,19 @@ export function WeightRepairPanel({
 
       {/* ---- visualization ---- */}
       <h3 className={head}>Ko&apos;rinish</h3>
-      <button type="button" className={`${btn} ${st.viz.shown ? on : ""}`} onClick={() => void session.showViz(!st.viz.shown)}>
+      <button type="button" className={`${btn} ${st.viz.shown ? on : ""}`} disabled={st.viz.preparing} onClick={() => void session.showViz(!st.viz.shown)}>
         {st.viz.shown ? <EyeOff size={12} /> : <Eye size={12} />} {st.viz.shown ? "Asl materialga qaytish" : "Og'irliklarni ko'rsatish"}
       </button>
+      {st.viz.preparing && (
+        <p className="flex items-center gap-1.5 text-ed-muted">
+          <Loader2 size={11} className="animate-spin" /> Ko&apos;rinish hisoblanmoqda…
+        </p>
+      )}
       {st.viz.shown && (
         <>
           <div className="grid grid-cols-2 gap-1">
             {MODES.map((m) => (
-              <button key={m.mode} type="button" className={`${btn} ${st.viz.mode === m.mode ? on : ""}`} onClick={() => void session.setViz({ mode: m.mode })}>
+              <button key={m.mode} type="button" className={`${btn} ${st.viz.mode === m.mode ? on : ""}`} disabled={st.viz.preparing} onClick={() => void session.setViz({ mode: m.mode })}>
                 {m.label}
               </button>
             ))}

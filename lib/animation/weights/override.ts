@@ -141,7 +141,7 @@ export function* meshIdentitySteps(mesh: SkinnedMesh, key: MeshKey): Steps<Ident
   if (idx) {
     ht.str("indexed");
     ht.int(idx.count);
-    yield* hashBytes(ht, Uint32Array.from(idx.array), "identity: topology");
+    yield* hashBytes(ht, new Uint32Array(idx.array as ArrayLike<number>), "identity: topology"); // same values as Uint32Array.from, natively
   } else {
     ht.str("non-indexed");
     ht.int(n);
@@ -314,6 +314,7 @@ export function* buildOverrideSteps(
     const weights = new (cur.weight.constructor as new (k: number) => PackedMesh["weights"])(verts.length * INFLUENCES);
     for (let i = 0; i < verts.length; i++)
       for (let k = 0; k < INFLUENCES; k++) {
+        if (k === 0 && i % CHUNK === 0) yield { phase: "override: pack", done: i, total: verts.length, frac: 0.5 };
         const o = verts[i] * INFLUENCES + k;
         const nm = names[cur.index[o]];
         if (nm === undefined) throw new Error(`${key.path}: vertex ${verts[i]} uses a bone that does not exist`);
@@ -331,7 +332,7 @@ export function* buildOverrideSteps(
     const id = yield* meshIdentitySteps(mesh, key);
     const baseSkinHash = yield* skinHashSteps(base);
     ids.push({ ...id, baseSkinHash, bones: list, deltaVertices: verts.length });
-    packed.push({ verts: Uint32Array.from(verts), slots, weights, kind: cur.weightLayout.kind as PackedMesh["kind"], boneCount: list.length });
+    packed.push({ verts: new Uint32Array(verts), slots, weights, kind: cur.weightLayout.kind as PackedMesh["kind"], boneCount: list.length });
   }
   if (!ids.length) return null;
   const data = packOverride(packed);
@@ -442,6 +443,7 @@ export function* applyOverrideSteps(root: Object3D, ref: WeightOverrideRef, data
       }
       const changed: number[] = [];
       for (let j = 0; j < verts.length; j++) {
+        if (j % (CHUNK * 4) === 0) yield { phase: "override: prepare", done: j, total: verts.length, frac: 0.95 };
         const o = verts[j] * INFLUENCES;
         for (let k = 0; k < INFLUENCES; k++)
           if (!Object.is(after.index[o + k], before.index[o + k]) || !Object.is(after.weight[o + k], before.weight[o + k])) {
@@ -450,7 +452,7 @@ export function* applyOverrideSteps(root: Object3D, ref: WeightOverrideRef, data
           }
       }
       vertices += changed.length;
-      items.push({ mesh: m.mesh, result: { key: m.key, before, after, changed: Uint32Array.from(changed), unrepaired: [], stepCounts: {} } });
+      items.push({ mesh: m.mesh, result: { key: m.key, before, after, changed: new Uint32Array(changed), unrepaired: [], stepCounts: {} } });
     }
     yield { phase: "override: write", done: 0, total: 1, frac: 1 };
     commitRepairs(items.filter((x) => x.result.changed.length)); // all meshes or none

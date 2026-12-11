@@ -19,7 +19,7 @@ import { DEFAULT_TOLERANCES, INFLUENCES } from "./types";
 import type { SkinData, Tolerances } from "./types";
 import type { Topology } from "./topology";
 import { CHUNK, type Steps, drain, tick } from "./progress";
-import { type RepairResult, type Unrepaired, decodeSkin, finishRepairSteps, isValidVertex, normalizeAt, selectionMask, setSlots } from "./repair";
+import { type RepairResult, type Unrepaired, decodeSkinSteps, finishRepairSteps, isValidVertex, normalizeAt, selectionMask, setSlots } from "./repair";
 
 export interface SmoothOptions {
   /** 0–1: how far each iteration moves a vertex toward its neighbours' average. Default 0.5. */
@@ -56,18 +56,21 @@ export function* smoothSkinSteps(data: SkinData, topology: Topology, options: Sm
   if (topology.count !== n) throw new Error(`${data.key.path}: topology has ${topology.count} vertices, skin has ${n}`);
   const strength = Math.min(1, Math.max(0, options.strength ?? 0.5));
   const iterations = Math.min(100, Math.max(1, Math.floor(options.iterations ?? 3)));
-  const { I, W } = decodeSkin(data);
+  const { I, W } = yield* decodeSkinSteps(data, "smooth: read");
   const selected = selectionMask(n, options.vertices);
   const touched = new Uint8Array(n);
   const failed = new Map<number, Unrepaired>();
 
   const valid = new Uint8Array(n);
-  for (let v = 0; v < n; v++) valid[v] = isValidVertex(I, W, v * INFLUENCES, data.boneCount, tol) ? 1 : 0;
+  for (let v = 0; v < n; v++) {
+    if (v % (CHUNK * 4) === 0) yield tick("smooth: neighbours", 0, iterations + 2, v, n);
+    valid[v] = isValidVertex(I, W, v * INFLUENCES, data.boneCount, tol) ? 1 : 0;
+  }
 
   // The vertices that move, their neighbours, and their own strongest bone (kept).
   const movers: { v: number; nb: number[]; keep: number }[] = [];
   for (let v = 0; v < n; v++) {
-    if (v % CHUNK === 0) yield tick("smooth: neighbours", 0, iterations + 2, v, n);
+    if (v % (CHUNK / 4) === 0) yield tick("smooth: neighbours", 0, iterations + 2, v, n);
     if (!selected[v]) continue;
     if (!valid[v]) {
       failed.set(v, { vertex: v, step: "smooth", reason: "invalid weights or bone indices: run Remove Invalid / Normalize first" });
@@ -82,11 +85,17 @@ export function* smoothSkinSteps(data: SkinData, topology: Topology, options: Sm
   }
 
   const acc = new Map<number, number>();
+  // The previous iteration's values (allocated once: a fresh copy per iteration was a long pause on large meshes).
+  const pI = new Float64Array(I.length);
+  const pW = new Float64Array(W.length);
   for (let it = 0; it < iterations; it++) {
-    const pI = I.slice();
-    const pW = W.slice();
+    for (let e = 0; e < I.length; e += CHUNK * 32) {
+      yield tick(`smooth ${it + 1}/${iterations}`, it + 1, iterations + 2, 0, movers.length);
+      pI.set(I.subarray(e, e + CHUNK * 32), e);
+      pW.set(W.subarray(e, e + CHUNK * 32), e);
+    }
     for (let mi = 0; mi < movers.length; mi++) {
-      if (mi % CHUNK === 0) yield tick(`smooth ${it + 1}/${iterations}`, it + 1, iterations + 2, mi, movers.length);
+      if (mi % (CHUNK / 8) === 0) yield tick(`smooth ${it + 1}/${iterations}`, it + 1, iterations + 2, mi, movers.length);
       const { v, nb, keep } = movers[mi];
       acc.clear();
       const add = (u: number, f: number) => {

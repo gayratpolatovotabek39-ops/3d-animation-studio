@@ -17,7 +17,7 @@ import type { BufferGeometry } from "three";
 import { DEFAULT_TOLERANCES, INFLUENCES } from "./types";
 import type { SkinData, Tolerances } from "./types";
 import { CHUNK, type Steps, drain, tick } from "./progress";
-import { type RepairResult, type Unrepaired, decodeSkin, finishRepairSteps, isValidVertex, normalizeAt, selectionMask, setSlots } from "./repair";
+import { type RepairResult, type Unrepaired, decodeSkinSteps, finishRepairSteps, isValidVertex, normalizeAt, selectionMask, setSlots } from "./repair";
 
 // ---------- bone names ----------
 
@@ -184,18 +184,22 @@ export function* mirrorSkinSteps(data: SkinData, positions: Float64Array, boneNa
   if (mtol === undefined) {
     const lo = [Infinity, Infinity, Infinity];
     const hi = [-Infinity, -Infinity, -Infinity];
-    for (let v = 0; v < n; v++)
+    for (let v = 0; v < n; v++) {
+      if (v % (CHUNK * 8) === 0) yield tick("mirror: index", 0, 3, v, n);
       for (let k = 0; k < 3; k++) {
         lo[k] = Math.min(lo[k], positions[v * 3 + k]);
         hi[k] = Math.max(hi[k], positions[v * 3 + k]);
       }
+    }
     mtol = Math.max(1e-9, 1e-4 * Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]));
   }
   const tol2 = mtol * mtol;
 
   const boneMap = mirrorBoneMap(boneNames, options.boneMap);
-  const { I, W } = decodeSkin(data);
+  const { I, W } = yield* decodeSkinSteps(data, "mirror: read");
+  yield tick("mirror: read", 0, 3, 0, n);
   const I0 = I.slice();
+  yield tick("mirror: read", 0, 3, 0, n);
   const W0 = W.slice();
   const selected = selectionMask(n, options.vertices);
   const touched = new Uint8Array(n);
@@ -220,7 +224,7 @@ export function* mirrorSkinSteps(data: SkinData, positions: Float64Array, boneNa
   const nameOf = (b: number) => boneNames[b] ?? `#${b}`;
 
   for (let v = 0; v < n; v++) {
-    if (v % CHUNK === 0) yield tick("mirror", 1, 3, v, n);
+    if (v % (CHUNK / 16) === 0) yield tick("mirror", 1, 3, v, n); // up to 27 grid lookups per vertex: small slices
     if (!selected[v] || side(v) >= 0) continue; // only target-side vertices change
     const m = [positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]];
     m[ax] = 2 * c - m[ax];

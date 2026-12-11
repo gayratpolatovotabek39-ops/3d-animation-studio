@@ -605,6 +605,16 @@ export class RigStudio {
         session.dispose();
         return false;
       }
+      // three.js skins every vertex on the CPU for a skinned mesh's bounding sphere on its first frame
+      // (frustum culling and depth sorting; about a second at 1 M vertices). Here: no culling (as the
+      // auto-rig does for its skinned meshes) and the rest-pose sphere, used only for the sort order.
+      root.traverse((o) => {
+        const m = o as SkinnedMesh;
+        if (!m.isSkinnedMesh) return;
+        m.frustumCulled = false;
+        if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+        if (m.geometry.boundingSphere) m.boundingSphere = m.geometry.boundingSphere.clone();
+      });
       this.placeHolder(this.repairHolder, root);
       this.repair = session;
       return true;

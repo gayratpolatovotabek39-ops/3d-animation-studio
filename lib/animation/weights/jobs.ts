@@ -55,9 +55,27 @@ export interface JobMeshResult {
   before: SkinData;
   after: SkinData;
   changed: Uint32Array;
+  /** The first UNREPAIRED_SENT unrepaired vertices (one object each is costly to send and read back on large meshes). */
   unrepaired: Unrepaired[];
+  /** All unrepaired vertices. */
+  unrepairedCount: number;
+  /** Distinct reasons over all of them (at most UNREPAIRED_REASONS). */
+  unrepairedReasons: string[];
   stepCounts: RepairResult["stepCounts"];
   boneMap?: BoneMap;
+}
+
+export const UNREPAIRED_SENT = 1000;
+export const UNREPAIRED_REASONS = 50;
+
+/** What the worker sends about unrepaired vertices: the first ones, the count and the distinct reasons. */
+export function unrepairedSummary(list: Unrepaired[]) {
+  const reasons = new Set<string>();
+  for (const u of list) {
+    if (reasons.size >= UNREPAIRED_REASONS) break;
+    reasons.add(u.reason);
+  }
+  return { unrepaired: list.slice(0, UNREPAIRED_SENT), unrepairedCount: list.length, unrepairedReasons: [...reasons] };
 }
 
 export type ToWorker = { type: "run"; jobId: number; label: string; op: JobOp; meshes: JobMesh[] } | { type: "cancel"; jobId: number };
@@ -155,7 +173,7 @@ export function attachWeightWorker(port: PortLike, options: { progressMs?: numbe
         });
         report({ phase: "done", done: weights[i], total: weights[i], frac: 1 }, true);
         before += weights[i];
-        results.push({ key: r.key, before: r.before, after: r.after, changed: r.changed, unrepaired: r.unrepaired, stepCounts: r.stepCounts, boneMap: r.boneMap });
+        results.push({ key: r.key, before: r.before, after: r.after, changed: r.changed, ...unrepairedSummary(r.unrepaired), stepCounts: r.stepCounts, boneMap: r.boneMap });
       }
       post({ type: "done", jobId, results }, buffersOf(results));
     } catch (e) {

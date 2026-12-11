@@ -77,7 +77,7 @@ export function geometryArrays(geo: BufferGeometry): { positions: Float64Array; 
   const pos = geo.getAttribute("position") as (PosLike & { array?: ArrayLike<number>; itemSize?: number; normalized?: boolean; isInterleavedBufferAttribute?: boolean }) | undefined;
   if (!pos) throw new Error("buildTopology: no position attribute");
   let positions: Float64Array;
-  if (!pos.isInterleavedBufferAttribute && !pos.normalized && pos.itemSize === 3 && pos.array && pos.array.length === pos.count * 3) positions = Float64Array.from(pos.array);
+  if (!pos.isInterleavedBufferAttribute && !pos.normalized && pos.itemSize === 3 && pos.array && pos.array.length === pos.count * 3) positions = new Float64Array(pos.array as ArrayLike<number>); // native conversion (from() iterates: slow on large meshes)
   else {
     positions = new Float64Array(pos.count * 3);
     for (let v = 0; v < pos.count; v++) {
@@ -87,7 +87,7 @@ export function geometryArrays(geo: BufferGeometry): { positions: Float64Array; 
     }
   }
   const idx = geo.getIndex();
-  return { positions, index: idx ? Uint32Array.from(idx.array) : null };
+  return { positions, index: idx ? new Uint32Array(idx.array as ArrayLike<number>) : null };
 }
 
 /**

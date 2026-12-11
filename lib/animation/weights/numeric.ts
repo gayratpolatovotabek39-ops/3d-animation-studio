@@ -206,3 +206,111 @@ export function storedSum(array: AnyTyped, layout: SkinLayout, v: number): numbe
 export function sameTypeArray<T extends AnyTyped>(a: T): T {
   return new (a.constructor as new (n: number) => T)(a.length);
 }
+
+// ---------- fast whole-array comparisons (large meshes) ----------
+
+/** The array's bytes as 32-bit words, when it starts and ends on a 4-byte boundary; else null. */
+export function wordsOf(a: AnyTyped): Uint32Array | null {
+  if (a.byteOffset % 4 || a.byteLength % 4) return null;
+  return new Uint32Array(a.buffer, a.byteOffset, a.byteLength / 4);
+}
+
+/**
+ * Mark (set to 1 in `out`, one entry per group of `group` elements) every
+ * group where `a` and `b` hold different values by Object.is — NaN equals NaN,
+ * +0 and −0 differ, as element-by-element comparison would. Compares 32-bit
+ * words first and checks only the words that differ. Same type and length.
+ * Returns how many groups were marked.
+ */
+export function markDifferences(a: AnyTyped, b: AnyTyped, group: number, out: Uint8Array): number {
+  let marked = 0;
+  const mark = (e: number) => {
+    const g = (e / group) | 0;
+    if (!out[g]) {
+      out[g] = 1;
+      marked++;
+    }
+  };
+  const wa = a.constructor === b.constructor && a.length === b.length ? wordsOf(a) : null;
+  const wb = wa ? wordsOf(b) : null;
+  if (!wa || !wb) {
+    const n = Math.min(a.length, b.length);
+    for (let e = 0; e < n; e++) if (!Object.is(a[e], b[e])) mark(e);
+    return marked;
+  }
+  const per = 4 / a.BYTES_PER_ELEMENT; // elements per word (Float64: 0.5 → a word is half an element)
+  for (let w = 0; w < wa.length; w++) {
+    if (wa[w] === wb[w]) continue;
+    if (per >= 1) {
+      for (let e = w * per; e < (w + 1) * per; e++) if (!Object.is(a[e], b[e])) mark(e);
+    } else {
+      const e = (w * per) | 0;
+      if (!Object.is(a[e], b[e])) mark(e);
+    }
+  }
+  return marked;
+}
+
+/** First element index where `a` and `b` differ by Object.is, or −1 (same type and length; word pass first). */
+export function firstDifference(a: AnyTyped, b: AnyTyped): number {
+  const wa = a.constructor === b.constructor && a.length === b.length ? wordsOf(a) : null;
+  const wb = wa ? wordsOf(b) : null;
+  if (!wa || !wb) {
+    for (let e = 0; e < Math.min(a.length, b.length); e++) if (!Object.is(a[e], b[e])) return e;
+    return a.length === b.length ? -1 : Math.min(a.length, b.length);
+  }
+  const per = 4 / a.BYTES_PER_ELEMENT;
+  for (let w = 0; w < wa.length; w++) {
+    if (wa[w] === wb[w]) continue;
+    const from = per >= 1 ? w * per : (w * per) | 0;
+    const to = per >= 1 ? (w + 1) * per : from + 1;
+    for (let e = from; e < to; e++) if (!Object.is(a[e], b[e])) return e;
+  }
+  return -1;
+}
+
+/**
+ * Words per vertex (4 values) when both arrays can be read as 32-bit words
+ * with the same element type; 0 when the element-by-element path is needed.
+ */
+function vertexWords(a: AnyTyped, b: AnyTyped): number {
+  if (a.constructor !== b.constructor || a.BYTES_PER_ELEMENT > 4) return 0;
+  return wordsOf(a) && wordsOf(b) ? a.BYTES_PER_ELEMENT : 0; // 4 values × B bytes / 4
+}
+
+/**
+ * Copy `count` whole vertices (4 values each): dst vertex dstAt[i] ← src
+ * vertex srcAt[i] (null = i). Copies 32-bit words when it can (one tight loop
+ * for every array type), else value by value.
+ */
+export function copyVertices(dst: AnyTyped, dstAt: ArrayLike<number> | null, src: AnyTyped, srcAt: ArrayLike<number> | null, count: number) {
+  const wpv = vertexWords(dst, src);
+  if (wpv) {
+    const d = wordsOf(dst)!, s = wordsOf(src)!;
+    for (let i = 0; i < count; i++) {
+      const dv = (dstAt ? dstAt[i] : i) * wpv, sv = (srcAt ? srcAt[i] : i) * wpv;
+      for (let k = 0; k < wpv; k++) d[dv + k] = s[sv + k];
+    }
+    return;
+  }
+  for (let i = 0; i < count; i++) {
+    const dv = (dstAt ? dstAt[i] : i) * 4, sv = (srcAt ? srcAt[i] : i) * 4;
+    for (let k = 0; k < 4; k++) dst[dv + k] = src[sv + k];
+  }
+}
+
+/** Do the listed vertices hold the same values (Object.is) in both? Same addressing as copyVertices. */
+export function sameVertices(a: AnyTyped, aAt: ArrayLike<number> | null, b: AnyTyped, bAt: ArrayLike<number> | null, count: number): boolean {
+  const wpv = vertexWords(a, b);
+  const wa = wpv ? wordsOf(a)! : null, wb = wpv ? wordsOf(b)! : null;
+  for (let i = 0; i < count; i++) {
+    const av = aAt ? aAt[i] : i, bv = bAt ? bAt[i] : i;
+    if (wa && wb) {
+      let same = true;
+      for (let k = 0; k < wpv; k++) if (wa[av * wpv + k] !== wb[bv * wpv + k]) same = false;
+      if (same) continue; // identical bits: identical values
+    }
+    for (let k = 0; k < 4; k++) if (!Object.is(a[av * 4 + k], b[bv * 4 + k])) return false;
+  }
+  return true;
+}

@@ -18,7 +18,7 @@
 import type { SkinnedMesh } from "three";
 import { DEFAULT_TOLERANCES, INFLUENCES } from "./types";
 import type { MeshKey, SkinData, SkinLayout, Tolerances } from "./types";
-import { indexLayoutProblem, normalize4, readWeightsAt, unsignedMax, weightLayoutProblem, writeWeights } from "./numeric";
+import { type AnyTyped, copyVertices, firstDifference, indexLayoutProblem, normalize4, readWeightsAt, unsignedMax, weightLayoutProblem, writeWeights } from "./numeric";
 import { type AttrLike, type View, viewOf } from "./validate";
 import type { Topology } from "./topology";
 import { CHUNK, type Steps, drain, tick } from "./progress";
@@ -49,8 +49,12 @@ export interface RepairResult {
   after: SkinData;
   /** Vertices whose stored values differ between before and after. */
   changed: Uint32Array;
-  /** Vertices a step could not repair: they are left exactly as they were. */
+  /** Vertices a step could not repair: they are left exactly as they were. (From a worker: the first ones only, see unrepairedCount.) */
   unrepaired: Unrepaired[];
+  /** How many vertices could not be repaired, when `unrepaired` holds only the first ones. */
+  unrepairedCount?: number;
+  /** The distinct reasons over all unrepaired vertices (capped), when `unrepaired` holds only the first ones. */
+  unrepairedReasons?: string[];
   /** Vertices each step changed. */
   stepCounts: Partial<Record<RepairStep, number>>;
 }
@@ -84,6 +88,10 @@ export function skinViews(mesh: SkinnedMesh): SkinViews | string {
   if (!boneCount || mesh.skeleton.bones.some((b) => !b)) return "no usable skeleton";
   return { index: iv, weight: wv, boneCount };
 }
+
+/** A plain (not interleaved) view's values without copying — a subarray of the live buffer, read only. Null otherwise. */
+export const compactArray = (v: View): AnyTyped | null =>
+  v.stride === INFLUENCES && v.offset === 0 && v.array.length >= v.count * INFLUENCES ? v.array.subarray(0, v.count * INFLUENCES) : null;
 
 export const compactCopy = (v: View) => {
   // Plain (not interleaved) attribute: one block copy.
@@ -178,7 +186,7 @@ export function* repairSkinSteps(data: SkinData, steps: RepairStep[], topology: 
   const maxRings = Math.max(1, Math.floor(options.zero?.maxRings ?? 2));
   const minNeighbours = Math.max(1, Math.floor(options.zero?.minNeighbours ?? 2));
 
-  const { I, W } = decodeSkin(data);
+  const { I, W } = yield* decodeSkinSteps(data);
   const selected = selectionMask(n, options.vertices);
 
   const touched = new Uint8Array(n);
@@ -260,10 +268,19 @@ export function* repairSkinSteps(data: SkinData, steps: RepairStep[], topology: 
   function* zeroPass(si: number): Steps<void> {
     const topo = topology!;
     // Evidence comes from the state before this pass, from vertices that are fully valid.
-    const EI = I.slice();
-    const EW = W.slice();
+    // (Copied and checked in slices: done in one go it was a long pause on large meshes.)
+    const EI = new Float64Array(I.length);
+    const EW = new Float64Array(W.length);
+    for (let e = 0; e < I.length; e += CHUNK * 32) {
+      yield tick("zeroFromNeighbours", si, steps.length + 1, 0, n);
+      EI.set(I.subarray(e, e + CHUNK * 32), e);
+      EW.set(W.subarray(e, e + CHUNK * 32), e);
+    }
     const ok = new Uint8Array(n);
-    for (let v = 0; v < n; v++) ok[v] = !failed.has(v) && isValidVertex(EI, EW, v * INFLUENCES, boneCount, tol) ? 1 : 0;
+    for (let v = 0; v < n; v++) {
+      if (v % (CHUNK * 4) === 0) yield tick("zeroFromNeighbours", si, steps.length + 1, 0, n);
+      ok[v] = !failed.has(v) && isValidVertex(EI, EW, v * INFLUENCES, boneCount, tol) ? 1 : 0;
+    }
 
     for (let v = 0; v < n; v++) {
       if (v % CHUNK === 0) yield tick("zeroFromNeighbours", si, steps.length + 1, v, n);
@@ -331,6 +348,24 @@ export function* repairSkinSteps(data: SkinData, steps: RepairStep[], topology: 
 }
 
 /** Float64 working copies of a skin: indices and weights (as three.js reads them). */
+/** decodeSkin in slices (the first slice of a job on a large mesh was this whole pass). Same values. */
+export function* decodeSkinSteps(data: SkinData, phase = "read"): Steps<{ I: Float64Array; W: Float64Array }> {
+  const n = data.weight.length / INFLUENCES;
+  const I = new Float64Array(n * INFLUENCES);
+  const W = new Float64Array(n * INFLUENCES);
+  const max = data.weightLayout.normalized ? unsignedMax(data.weightLayout.kind) : 0;
+  const src = data.weight;
+  const step = CHUNK * 8 * INFLUENCES;
+  for (let e0 = 0; e0 < I.length; e0 += step) {
+    yield tick(phase, 0, 1, e0, I.length);
+    const e1 = Math.min(I.length, e0 + step);
+    for (let i = e0; i < e1; i++) I[i] = data.index[i];
+    if (max > 0) for (let i = e0; i < e1; i++) W[i] = src[i] / max;
+    else for (let i = e0; i < e1; i++) W[i] = src[i];
+  }
+  return { I, W };
+}
+
 export function decodeSkin(data: SkinData) {
   const n = data.weight.length / INFLUENCES;
   const I = new Float64Array(n * INFLUENCES);
@@ -410,7 +445,7 @@ export function* finishRepairSteps(
     key: data.key,
     before: data,
     after,
-    changed: Uint32Array.from(changed),
+    changed: new Uint32Array(changed),
     unrepaired: [...failed.values()].sort((a, b) => a.vertex - b.vertex),
     stepCounts,
   };
@@ -425,7 +460,9 @@ function storedIntSum(data: SkinData, v: number) {
 
 export const sameLayout = (a: SkinLayout, b: SkinLayout) => a.kind === b.kind && a.normalized === b.normalized;
 
-function writeVertices(view: View, src: ArrayLike<number>, verts: ArrayLike<number>) {
+function writeVertices(view: View, src: AnyTyped, verts: ArrayLike<number>) {
+  const live = compactArray(view);
+  if (live) return copyVertices(live, verts, src, verts, verts.length);
   for (let i = 0; i < verts.length; i++) {
     const v = verts[i];
     for (let k = 0; k < INFLUENCES; k++) view.array[v * view.stride + view.offset + k] = src[v * INFLUENCES + k];
@@ -441,13 +478,25 @@ export function markUpdated(mesh: SkinnedMesh) {
   }
 }
 
+/** The first vertex whose values in `view` differ (by Object.is) from `ref`, or Infinity. Fast for plain attributes. */
+export function firstDifferentVertex(view: View, ref: AnyTyped): number {
+  const live = compactArray(view);
+  if (live && live.constructor === ref.constructor && live.length === ref.length) {
+    const e = firstDifference(live, ref);
+    return e < 0 ? Infinity : Math.floor(e / INFLUENCES);
+  }
+  for (let i = 0; i < view.count; i++)
+    for (let k = 0; k < INFLUENCES; k++) if (!Object.is(view.array[i * view.stride + view.offset + k], ref[i * INFLUENCES + k])) return i;
+  return Infinity;
+}
+
 /**
  * Write repair results into their meshes, all or nothing.
  * Checks first that every mesh still has the same layout and still holds the
  * values in `before` (nothing changed it since). Throws without writing if not.
  * If writing fails part way, every mesh is put back from `before`.
  */
-export function commitRepairs(items: { mesh: SkinnedMesh; result: RepairResult }[]): void {
+export function commitRepairs(items: { mesh: SkinnedMesh; result: RepairResult }[], o: { valuesChecked?: boolean } = {}): void {
   const plans = items.map(({ mesh, result }) => {
     const v = skinViews(mesh);
     if (typeof v === "string") throw new Error(`${result.key.path}: ${v}`);
@@ -456,14 +505,9 @@ export function commitRepairs(items: { mesh: SkinnedMesh; result: RepairResult }
       throw new Error(`${result.key.path}: attribute layout changed since the repair was prepared`);
     if (v.weight.count * INFLUENCES !== before.weight.length || after.weight.length !== before.weight.length)
       throw new Error(`${result.key.path}: vertex count changed since the repair was prepared`);
-    for (let i = 0; i < v.weight.count; i++)
-      for (let k = 0; k < INFLUENCES; k++) {
-        const o = i * INFLUENCES + k;
-        const wNow = v.weight.array[i * v.weight.stride + v.weight.offset + k];
-        const iNow = v.index.array[i * v.index.stride + v.index.offset + k];
-        if (!Object.is(wNow, before.weight[o]) || !Object.is(iNow, before.index[o]))
-          throw new Error(`${result.key.path}: weights changed since the repair was prepared (vertex ${i})`);
-      }
+    // (valuesChecked: the caller compared the mesh with `before` just now, in the same synchronous call.)
+    const differs = o.valuesChecked ? Infinity : Math.min(firstDifferentVertex(v.weight, before.weight), firstDifferentVertex(v.index, before.index));
+    if (differs < Infinity) throw new Error(`${result.key.path}: weights changed since the repair was prepared (vertex ${differs})`);
     return { mesh, views: v, result };
   });
 

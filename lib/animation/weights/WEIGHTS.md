@@ -361,3 +361,54 @@ showProblems, seamThreshold })`, `restore()`, `invalidate()`, `setMeshes()`,
   or own skeleton + bone moves; no chains, fingers or held items). Changing joints rebuilds it and drops
   unsaved repairs. Saving repairs also saves the rig settings they were made on, so the recipe matches.
 - Properties → Bones shows whether the saved repair is applied in the scene.
+
+## Stage 10 — large meshes, main-thread blocking, reliability
+
+Measured with `npm run stress` (synthetic symmetric meshes, 100 k – 2 M vertices, defects included;
+`STRESS_SIZES=…` picks sizes, `STRESS_OUT=file.json` writes the numbers). Profiling showed the long
+pauses were not in the seam view alone but in the main-thread work around every job. Changes (no
+algorithm or result changed; every existing test still passes):
+
+- **History write** (`history.ts`): `applySteps()` / `restoreOriginalSteps()` build the undo record in
+  slices (pure), then check, write and record at once at the end. The fingerprints of the job's start
+  copy and of the result are computed in the slices; the write only compares the mesh with the start copy
+  and writes it (same guarantees and the same errors as before: changed outside the history → conflict;
+  the history moved on since the job started → "changed since the repair was prepared"). `apply()` and
+  `restoreOriginal()` are the same, drained. The fingerprint hashes aligned 32-bit words (values only, no
+  copy of a plain attribute); it lives in memory only.
+- **Fast whole-array helpers** (`numeric.ts`: `wordsOf`, `markDifferences`, `firstDifference`,
+  `copyVertices`, `sameVertices`): compare and copy whole vertices as 32-bit words, falling back to
+  value-by-value; Object.is semantics kept (NaN equals NaN whatever its bits, +0 ≠ −0).
+- **Result check** (`runner.ts`): `checkJobResultSteps()` runs in slices; a cancel during it still wins.
+- **Worker answer**: at most `UNREPAIRED_SENT` (1000) unrepaired entries are sent, with the full count
+  and the distinct reasons (one object per vertex was a long pause to read back on large meshes).
+- **Smaller slices** where one slice was long: decoding (`decodeSkinSteps`), smooth (no per-iteration
+  64 MB copy; preallocated arrays), mirror (27 grid lookups per vertex → smaller slices), zero repair
+  (start copy + validity pass), seams (no whole-mesh decode before the first yield — the old ~100 ms
+  pause), override pack / load.
+- `geometryArrays` and identity hashing use native typed-array conversion (`Float64Array.from`
+  iterated). Identity hashes are unchanged (same values), so saved repairs still apply.
+
+Found and fixed in the browser tests:
+
+- Saving right after Undo / Redo was refused ("a repair is running") while the refresh after it ran: the
+  session is now busy only while the history writes; the refresh only reads, like saving.
+- A hidden visualizer recomputed its data (e.g. seams) after every repair: it now recomputes only while
+  shown (and when shown again).
+- "Nol og'irlik" (zero weight repair) never reached vertices with no valid influence (NaN, bad indices):
+  Remove Invalid marks them "needs neighbour repair", but zero repair alone only sees all-zero vertices.
+  The panel now runs Remove Invalid + zero repair in one job (one step), as the Stage 3 pipeline intends.
+- While the saved repairs were being built (≈1–3 s at 1–2 M vertices) a repair or undo could finish and
+  then be recorded as saved although the saved data did not contain it: the session is now `saving`
+  meanwhile (repairs, undo, redo, restore wait; the panel and the studio's save button are disabled).
+- The visualizer gave no feedback while computing (seams on a large mesh take seconds): `viz.preparing`,
+  shown in the panel; show / hide and the mode buttons wait meanwhile.
+- Opening the repair tab on a large own-skeleton model froze for about a second at 1 M vertices: three.js
+  skinned every vertex on the CPU for a bounding sphere on the first frame (frustum culling and depth
+  sorting). The repair tab's meshes are not culled (as the auto-rig already does for its skinned meshes)
+  and get the rest-pose sphere, used only for the sort order (1 M: longest task 1254 → 467 ms).
+
+`reliability.test.ts`: random sequences against a reference, cancel at 1 / 25 / 50 / 75 / 99 % of
+every operation, cancel while the result is recorded, outside change / undo while recording, worker
+crash mid-job, garbage messages + timeout, save during / right after a job, missing / corrupt / stale
+saved data, switching models mid-job, several meshes + shared geometry, helper semantics, unaligned arrays.

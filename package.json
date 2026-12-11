@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "export": "node -e \"process.env.STATIC_EXPORT=1;require('child_process').execSync('next build',{stdio:'inherit',env:process.env})\"",
-    "test": "vitest run"
+    "test": "vitest run",
+    "stress": "vitest run --config vitest.stress.mts"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",

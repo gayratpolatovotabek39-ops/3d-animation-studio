@@ -221,7 +221,7 @@ function StudioWindow({ objectId, asset }: { objectId: string; asset: ModelAsset
           <Eye size={12} /> Rentgen
         </button>
         <span className="flex-1" />
-        <button type="button" className={`${btn} !bg-[#2f8a4a] !text-white`} onClick={() => void save()} disabled={!!busy || !s || !!s.repair?.state.job}>
+        <button type="button" className={`${btn} !bg-[#2f8a4a] !text-white`} onClick={() => void save()} disabled={!!busy || !s || !!s.repair?.state.job || !!s.repair?.state.saving}>
           <Save size={12} /> Saqlash va sahnaga qo&apos;llash
         </button>
         <button type="button" className={btn} onClick={close}>

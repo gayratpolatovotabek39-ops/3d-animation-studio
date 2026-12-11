@@ -20,8 +20,9 @@ import type { BufferGeometry, SkinnedMesh } from "three";
 import { DEFAULT_TOLERANCES, INFLUENCES } from "./types";
 import type { MeshKey, SkinData, SkinLayout, Tolerances } from "./types";
 import { type RepairResult, extractSkin, isValidVertex } from "./repair";
-import { readWeightsAt } from "./numeric";
+import { type AnyTyped, markDifferences, readWeightsAt } from "./numeric";
 import { geometryArrays } from "./topology";
+import { CHUNK, Cancelled, type Steps, drain, drive, tick } from "./progress";
 import { type FromWorker, type JobMesh, type JobMeshResult, type JobOp, type JobProgress, type PortLike, type ToWorker, attachWeightWorker, needsPositions } from "./jobs";
 import type { HistoryStep, WeightHistory } from "./history";
 
@@ -86,11 +87,14 @@ const layoutEq = (a: SkinLayout, b: SkinLayout) => a.kind === b.kind && a.normal
  * Check a result from the worker against what was sent. Returns a reason, or
  * null when it is safe to commit.
  */
-export function checkJobResult(
-  sent: { key: MeshKey; boneCount: number; indexLayout: SkinLayout; weightLayout: SkinLayout; length: number; indexCtor: unknown; weightCtor: unknown },
-  r: JobMeshResult,
-  tolerances: Partial<Tolerances> = {},
-): string | null {
+export function checkJobResult(sent: SentMesh, r: JobMeshResult, tolerances: Partial<Tolerances> = {}): string | null {
+  return drain(checkJobResultSteps(sent, r, tolerances));
+}
+
+type SentMesh = { key: MeshKey; boneCount: number; indexLayout: SkinLayout; weightLayout: SkinLayout; length: number; indexCtor: unknown; weightCtor: unknown };
+
+/** checkJobResult in slices (the main thread stays responsive on large meshes). */
+export function* checkJobResultSteps(sent: SentMesh, r: JobMeshResult, tolerances: Partial<Tolerances> = {}): Steps<string | null> {
   const tol: Tolerances = { ...DEFAULT_TOLERANCES, ...tolerances };
   if (!r || typeof r !== "object") return "no result";
   if (!r.key || r.key.path !== sent.key.path || r.key.order !== sent.key.order) return "result for another mesh";
@@ -105,19 +109,26 @@ export function checkJobResult(
   const n = sent.length / INFLUENCES;
   const isChanged = new Uint8Array(n);
   for (let i = 0; i < r.changed.length; i++) {
+    if (i % (CHUNK * 8) === 0) yield tick("check", 0, 1, i, r.changed.length);
     const v = r.changed[i];
     if (v >= n || (i && v <= r.changed[i - 1])) return "changed-vertex list out of range or out of order";
     isChanged[v] = 1;
   }
+  // Every vertex that differs must be listed (word comparison first; Object.is semantics), in slices.
+  const differs = new Uint8Array(n);
+  const slice = CHUNK * 8 * INFLUENCES;
+  for (const [a, b] of [[r.after.index, r.before.index], [r.after.weight, r.before.weight]] as [AnyTyped, AnyTyped][])
+    for (let e = 0; e < a.length; e += slice) {
+      yield tick("check", 0, 1, e, a.length);
+      markDifferences(a.subarray(e, e + slice), b.subarray(e, e + slice), INFLUENCES, differs.subarray(e / INFLUENCES));
+    }
+  for (let v = 0; v < n; v++) if (differs[v] && !isChanged[v]) return `vertex ${v} changed but is not listed`;
   const w = new Float64Array(INFLUENCES);
   const ix = new Float64Array(INFLUENCES);
-  for (let v = 0; v < n; v++) {
+  for (let c = 0; c < r.changed.length; c++) {
+    if (c % CHUNK === 0) yield tick("check", 0, 1, c, r.changed.length);
+    const v = r.changed[c];
     const o = v * INFLUENCES;
-    if (!isChanged[v]) {
-      for (let k = 0; k < INFLUENCES; k++)
-        if (!Object.is(r.after.index[o + k], r.before.index[o + k]) || !Object.is(r.after.weight[o + k], r.before.weight[o + k])) return `vertex ${v} changed but is not listed`;
-      continue;
-    }
     readWeightsAt(r.after.weight, r.after.weightLayout, o, w);
     for (let k = 0; k < INFLUENCES; k++) ix[k] = r.after.index[o + k];
     if (!isValidVertex(ix, w, 0, sent.boneCount, tol)) return `vertex ${v} is not valid after the repair`;
@@ -285,14 +296,24 @@ export class WeightJobRunner {
       };
       p.done = (results) => {
         if (!Array.isArray(results) || results.length !== items.length) return this.finish(jobId, { status: "error", message: "worker answered with the wrong number of results" });
-        const out: Extract<JobOutcome, { status: "done" }>["results"] = [];
-        for (let i = 0; i < items.length; i++) {
-          const why = checkJobResult(sent[i], results[i], op.options?.tolerances);
-          if (why) return this.finish(jobId, { status: "error", message: `${sent[i].key.path}: invalid result from worker (${why})` });
-          const r = results[i];
-          out.push({ mesh: items[i].mesh, result: { key: r.key, before: r.before as SkinData, after: r.after as SkinData, changed: r.changed, unrepaired: r.unrepaired ?? [], stepCounts: r.stepCounts ?? {}, boneMap: r.boneMap } });
-        }
-        this.finish(jobId, { status: "done", results: out });
+        // Checked in slices; a cancel meanwhile still wins (nothing has been written yet).
+        void (async () => {
+          const out: Extract<JobOutcome, { status: "done" }>["results"] = [];
+          for (let i = 0; i < items.length; i++) {
+            let why: string | null;
+            try {
+              why = await drive(checkJobResultSteps(sent[i], results[i], op.options?.tolerances), { isCancelled: () => !this.pending.has(jobId) || p.cancelling });
+            } catch (e) {
+              if (e instanceof Cancelled) return this.finish(jobId, { status: "cancelled" });
+              why = e instanceof Error ? e.message : String(e);
+            }
+            if (why) return this.finish(jobId, { status: "error", message: `${sent[i].key.path}: invalid result from worker (${why})` });
+            const r = results[i];
+            out.push({ mesh: items[i].mesh, result: { key: r.key, before: r.before as SkinData, after: r.after as SkinData, changed: r.changed, unrepaired: r.unrepaired ?? [], unrepairedCount: r.unrepairedCount, unrepairedReasons: r.unrepairedReasons, stepCounts: r.stepCounts ?? {}, boneMap: r.boneMap } });
+          }
+          if (p.cancelling) return this.finish(jobId, { status: "cancelled" });
+          this.finish(jobId, { status: "done", results: out });
+        })();
       };
       const onAbort = () => {
         if (!this.pending.has(jobId) || p.cancelling) return;
@@ -340,9 +361,11 @@ export async function runRepairJob(
   if (out.status !== "done") return out;
   if (o.signal?.aborted) return { status: "cancelled" }; // cancelled after the answer arrived, before applying
   try {
-    const step = history.apply(label, out.results);
+    // Recorded in slices, written at once at the end; a cancel before that still wins (nothing written).
+    const step = await drive(history.applySteps(label, out.results), { isCancelled: () => !!o.signal?.aborted });
     return { status: "done", step, results: out.results };
   } catch (e) {
+    if (e instanceof Cancelled) return { status: "cancelled" };
     return { status: "error", message: e instanceof Error ? e.message : String(e) };
   }
 }

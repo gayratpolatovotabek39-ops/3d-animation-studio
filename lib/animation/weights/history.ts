@@ -24,7 +24,9 @@
 import type { BufferAttribute, BufferGeometry, SkinnedMesh } from "three";
 import { INFLUENCES } from "./types";
 import type { MeshKey, SkinData } from "./types";
-import { type RepairResult, type SkinViews, commitRepairs, compactCopy, markUpdated, sameLayout, skinViews } from "./repair";
+import { type RepairResult, type SkinViews, commitRepairs, compactArray, compactCopy, firstDifferentVertex, markUpdated, sameLayout, skinViews } from "./repair";
+import { type AnyTyped, copyVertices, markDifferences, sameVertices, wordsOf } from "./numeric";
+import { CHUNK, type Steps, drain, tick } from "./progress";
 import type { View } from "./validate";
 
 export interface HistoryOptions {
@@ -86,18 +88,36 @@ export interface HistoryInfo {
 
 const arrBytes = (a: ArrayBufferView) => a.byteLength;
 
-/** FNV-1a over the bytes of both compact arrays, two lanes (64 bits). */
-function fingerprint(v: SkinViews): string {
+/**
+ * FNV-1a style hash over both compact arrays as 32-bit words, two lanes (64
+ * bits). Depends only on the stored values (an unaligned array is hashed from
+ * an aligned copy). Lives only in memory, to notice outside changes; never saved.
+ */
+function fingerprintArrays(index: Arr, weight: Arr): string {
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193 ^ 0x9e3779b9;
-  for (const a of [compactCopy(v.index), compactCopy(v.weight)]) {
-    const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
-    for (let i = 0; i < b.length; i++) {
-      h1 = Math.imul(h1 ^ b[i], 0x01000193);
-      h2 = Math.imul(h2 ^ b[i], 0x5bd1e995) ^ (h2 >>> 15);
+  for (const a0 of [index, weight]) {
+    const w = wordsOf(a0) ?? wordsOf(a0.slice() as Arr)!; // a fresh copy starts at 0 and is 4 values per vertex: aligned
+    for (let i = 0; i < w.length; i++) {
+      h1 = Math.imul(h1 ^ w[i], 0x01000193);
+      h2 = Math.imul(h2 ^ w[i], 0x5bd1e995) ^ (h2 >>> 15);
     }
   }
   return (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0");
+}
+
+/** The fingerprint of a mesh's skin as it is (a plain attribute is read in place). */
+function fingerprint(v: SkinViews): string {
+  return fingerprintArrays((compactArray(v.index) ?? compactCopy(v.index)) as Arr, (compactArray(v.weight) ?? compactCopy(v.weight)) as Arr);
+}
+
+/** Indices of the marked entries, ascending. */
+export function verticesOf(mark: Uint8Array): Uint32Array {
+  let c = 0;
+  for (let i = 0; i < mark.length; i++) c += mark[i];
+  const out = new Uint32Array(c);
+  for (let i = 0, j = 0; i < mark.length; i++) if (mark[i]) out[j++] = i;
+  return out;
 }
 
 function rawAttrs(mesh: SkinnedMesh): [unknown, unknown, unknown, unknown] {
@@ -110,11 +130,15 @@ function rawAttrs(mesh: SkinnedMesh): [unknown, unknown, unknown, unknown] {
 }
 
 /** Write compact values for `verts` into a view. */
-function scatter(view: View, verts: Uint32Array, vals: ArrayLike<number>) {
+function scatter(view: View, verts: Uint32Array, vals: Arr) {
+  const live = compactArray(view);
+  if (live) return copyVertices(live, verts, vals, null, verts.length);
   for (let i = 0; i < verts.length; i++) for (let k = 0; k < INFLUENCES; k++) view.array[verts[i] * view.stride + view.offset + k] = vals[i * INFLUENCES + k];
 }
 
-function equalAt(view: View, verts: Uint32Array, vals: ArrayLike<number>) {
+function equalAt(view: View, verts: Uint32Array, vals: Arr) {
+  const live = compactArray(view);
+  if (live) return sameVertices(live, verts, vals, null, verts.length);
   for (let i = 0; i < verts.length; i++)
     for (let k = 0; k < INFLUENCES; k++) if (!Object.is(view.array[verts[i] * view.stride + view.offset + k], vals[i * INFLUENCES + k])) return false;
   return true;
@@ -270,38 +294,105 @@ export class WeightHistory {
    * step, or null when nothing changed. On any error nothing is recorded.
    */
   apply(label: string, items: { mesh: SkinnedMesh; result: RepairResult }[]): HistoryStep | null {
+    return drain(this.applySteps(label, items));
+  }
+
+  /**
+   * apply() in slices, for large meshes: the step is built in slices (pure:
+   * nothing is written), then checked, written and recorded at once. The check
+   * at the end sees any change made meanwhile (nothing is written then). If the
+   * caller stops driving it before the end, nothing happens.
+   */
+  *applySteps(label: string, items: { mesh: SkinnedMesh; result: RepairResult }[], o: { acceptCurrent?: boolean } = {}): Steps<HistoryStep | null> {
     const meshes = items.map((x) => x.mesh);
     if (new Set(meshes).size !== meshes.length) throw new Error("apply: a mesh appears twice in one step");
-    this.checkMeshes(meshes, "apply");
+    if (!o.acceptCurrent) this.checkMeshes(meshes, "apply");
     const live = items.filter((x) => x.result.changed.length);
     if (!live.length) return null;
     // Build the step first (pure), so nothing can fail between the write and the record.
-    const deltas: MeshDelta[] = live.map(({ mesh, result }) => {
+    const SLICE = CHUNK * 8;
+    const deltas: MeshDelta[] = [];
+    for (const { mesh, result } of live) {
       const verts = result.changed;
-      const pick = (a: Arr) => {
+      const picks: Arr[] = [];
+      for (const a of [result.before.index, result.before.weight, result.after.index, result.after.weight] as Arr[]) {
         const out = new (a.constructor as new (n: number) => Arr)(verts.length * INFLUENCES);
-        for (let i = 0; i < verts.length; i++) for (let k = 0; k < INFLUENCES; k++) out[i * INFLUENCES + k] = a[verts[i] * INFLUENCES + k];
-        return out;
-      };
-      return {
-        mesh,
-        key: result.key,
-        verts: verts.slice(),
-        beforeI: pick(result.before.index),
-        beforeW: pick(result.before.weight),
-        afterI: pick(result.after.index),
-        afterW: pick(result.after.weight),
-      };
-    });
-    const bytes = deltas.reduce((a, d) => a + arrBytes(d.verts) + arrBytes(d.beforeI) * 2 + arrBytes(d.beforeW) * 2, 0);
-    const step: HistoryStep = { id: this.nextId, label, time: Date.now(), meshes: deltas, bytes };
-    commitRepairs(live); // throws without writing anything if it can't
-    this.nextId++;
-    for (const { mesh, result } of live) this.track(mesh, result.before);
-    this.push(step);
-    this.rehash(meshes);
-    this.emit();
-    return step;
+        for (let i0 = 0; i0 < verts.length; i0 += SLICE) {
+          yield tick("history: record", 0, 1, i0, verts.length);
+          const part = verts.subarray(i0, i0 + SLICE);
+          copyVertices(out.subarray(i0 * INFLUENCES) as Arr, null, a, part, part.length);
+        }
+        picks.push(out);
+      }
+      deltas.push({ mesh, key: result.key, verts: verts.slice(), beforeI: picks[0], beforeW: picks[1], afterI: picks[2], afterW: picks[3] });
+    }
+    // Fingerprints of the skins before and after (pure, so computed here, not in the write below).
+    const hashBefore = new Map<SkinnedMesh, string>();
+    const hashAfter = new Map<SkinnedMesh, string>();
+    for (const { mesh, result } of live) {
+      yield tick("history: record", 0, 1, 1, 1);
+      hashBefore.set(mesh, fingerprintArrays(result.before.index, result.before.weight));
+      yield tick("history: record", 0, 1, 1, 1);
+      hashAfter.set(mesh, fingerprintArrays(result.after.index, result.after.weight));
+    }
+    yield tick("history: write", 0, 1, 1, 1);
+    // From here on, all at once: check (again), write, record.
+    let old: string[] | null = null;
+    if (o.acceptCurrent) {
+      // Restore Original with force: accept outside changes first; the old fingerprints come back on failure.
+      old = meshes.map((m) => this.tracks.get(m)?.hash ?? "");
+      for (const m of meshes) {
+        const t = this.tracks.get(m);
+        if (!t) continue;
+        const v = this.checkIdentity(m, t);
+        if (typeof v === "string") {
+          meshes.forEach((mm, i) => this.tracks.get(mm) && (this.tracks.get(mm)!.hash = old![i]));
+          throw new HistoryConflict(`restore refused — ${t.key.path}: ${v}`, [t.key.path]);
+        }
+        t.hash = fingerprint(v);
+      }
+    }
+    try {
+      // Unchanged meshes: the usual check. Changed ones: the same guarantee, cheaper — the job's starting
+      // copy has the fingerprint the history expects, and commitRepairs below checks the mesh still equals it.
+      this.checkMeshes(meshes.filter((m) => !hashBefore.has(m)), "apply");
+      const bad: string[] = [];
+      const reasons: string[] = [];
+      let notPrepared: string | null = null;
+      for (const { mesh, result } of live) {
+        const t = this.tracks.get(mesh);
+        const v = t ? this.checkIdentity(mesh, t) : skinViews(mesh);
+        if (typeof v === "string") {
+          if (!t) throw new Error(`apply: ${mesh.name}: ${v}`);
+          bad.push(t.key.path);
+          reasons.push(`${t.key.path}: ${v}`);
+          continue;
+        }
+        // Does the mesh still hold the job's starting copy?
+        const at = Math.min(firstDifferentVertex(v.weight, result.before.weight as AnyTyped), firstDifferentVertex(v.index, result.before.index as AnyTyped));
+        // As before: changed outside the history → conflict; else (the history moved on since the job started) → not prepared for it.
+        const outside = t && (at === Infinity ? hashBefore.get(mesh) !== t.hash : hashBefore.get(mesh) === t.hash || fingerprint(v) !== t.hash);
+        if (outside) {
+          bad.push(t.key.path);
+          reasons.push(`${t.key.path}: its weights were changed outside the weight history`);
+        } else if (at !== Infinity) notPrepared ??= `${result.key.path}: weights changed since the repair was prepared (vertex ${at})`;
+      }
+      if (bad.length) throw new HistoryConflict(`apply refused — ${reasons.join("; ")}`, bad);
+      if (notPrepared) throw new Error(notPrepared);
+      const bytes = deltas.reduce((a, d) => a + arrBytes(d.verts) + arrBytes(d.beforeI) * 2 + arrBytes(d.beforeW) * 2, 0);
+      const step: HistoryStep = { id: this.nextId, label, time: Date.now(), meshes: deltas, bytes };
+      commitRepairs(live, { valuesChecked: true }); // (values checked just above) throws without writing anything if it can't
+      this.nextId++;
+      for (const { mesh, result } of live) this.track(mesh, result.before);
+      this.push(step);
+      // The changed meshes now hold exactly the results' values; the others were not written.
+      for (const { mesh } of live) this.tracks.get(mesh)!.hash = hashAfter.get(mesh)!;
+      this.emit();
+      return step;
+    } catch (e) {
+      if (old) meshes.forEach((m, i) => this.tracks.get(m) && (this.tracks.get(m)!.hash = old![i]));
+      throw e;
+    }
   }
 
   undo(): HistoryStep | null {
@@ -334,6 +425,11 @@ export class WeightHistory {
    * outside the history, unless `force` (which overwrites those changes).
    */
   restoreOriginal(options: { force?: boolean } = {}): HistoryStep | null {
+    return drain(this.restoreOriginalSteps(options));
+  }
+
+  /** restoreOriginal() in slices (see applySteps). */
+  *restoreOriginalSteps(options: { force?: boolean } = {}): Steps<HistoryStep | null> {
     const meshes = [...this.tracks.keys()];
     if (!meshes.length) return null;
     let views: Map<SkinnedMesh, SkinViews>;
@@ -347,33 +443,24 @@ export class WeightHistory {
     } else views = this.checkMeshes(meshes, "restore");
 
     // As repair results (current → original), so the commit and the step reuse the same path.
-    const items = meshes.map((mesh) => {
+    const items: { mesh: SkinnedMesh; result: RepairResult }[] = [];
+    const SLICE = CHUNK * 32;
+    for (const mesh of meshes) {
       const t = this.tracks.get(mesh)!;
       const v = views.get(mesh)!;
+      yield tick("restore: compare", 0, 1, 0, 1);
       const now: SkinData = { ...t.original, index: compactCopy(v.index) as SkinData["index"], weight: compactCopy(v.weight) as SkinData["weight"] };
-      const changed: number[] = [];
       const n = now.weight.length / INFLUENCES;
-      for (let i = 0; i < n; i++)
-        for (let k = 0; k < INFLUENCES; k++) {
-          const o = i * INFLUENCES + k;
-          if (!Object.is(now.weight[o], t.original.weight[o]) || !Object.is(now.index[o], t.original.index[o])) {
-            changed.push(i);
-            break;
-          }
+      const mark = new Uint8Array(n);
+      for (const [a, b] of [[now.weight, t.original.weight], [now.index, t.original.index]] as [Arr, Arr][])
+        for (let e = 0; e < a.length; e += SLICE) {
+          yield tick("restore: compare", 0, 1, e, a.length);
+          markDifferences(a.subarray(e, e + SLICE), b.subarray(e, e + SLICE), INFLUENCES, mark.subarray(e / INFLUENCES));
         }
-      const result: RepairResult = { key: t.key, before: now, after: t.original, changed: Uint32Array.from(changed), unrepaired: [], stepCounts: {} };
-      return { mesh, result };
-    });
-    if (!options.force) return this.apply("Restore original", items);
-    // Accept the outside changes first; put the old fingerprints back if the restore fails.
-    const old = meshes.map((m) => this.tracks.get(m)!.hash);
-    meshes.forEach((m) => (this.tracks.get(m)!.hash = fingerprint(views.get(m)!)));
-    try {
-      return this.apply("Restore original", items);
-    } catch (e) {
-      meshes.forEach((m, i) => (this.tracks.get(m)!.hash = old[i]));
-      throw e;
+      const changed = verticesOf(mark);
+      items.push({ mesh, result: { key: t.key, before: now, after: t.original, changed, unrepaired: [], stepCounts: {} } });
     }
+    return yield* this.applySteps("Restore original", items, { acceptCurrent: !!options.force });
   }
 
   /**
