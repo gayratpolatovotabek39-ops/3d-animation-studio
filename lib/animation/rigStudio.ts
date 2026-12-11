@@ -50,6 +50,8 @@ import {
 import { applyBoneChains, builtChains, chainBoneCount, chainBoneName, newChain, type ChainRig } from "@/lib/animation/boneChains";
 import { applyBoneMoves, mirrorBoneName } from "@/lib/animation/boneMoves";
 import type { BoneChain, Vec3 } from "@/types/scene";
+import type { WeightOverrideRef } from "@/lib/animation/weights/types";
+import { applyWeightOverride, overrideRecipe, type OverrideStatus } from "@/lib/animation/weights/override";
 
 /**
  * 🦴 Bone studio: a full-screen, Blender-like editor for a model's bones.
@@ -150,6 +152,8 @@ export class RigStudio {
   brush = { radius: 0.06, strength: 0.4, subtract: false };
   walk: WalkKind = null;
   busy = false;
+  /** What happened to the saved weight repairs on the last rebuild. */
+  overrideStatus: OverrideStatus = { state: "none" };
 
   private renderer: WebGLRenderer;
   private scene = new Scene();
@@ -207,6 +211,8 @@ export class RigStudio {
     private cb: StudioCallbacks,
     private forwardYaw = 0,
     moves?: Record<string, Vec3>,
+    /** Saved weight repairs of the asset, applied at the same point as the loader does. */
+    private weightOverride?: WeightOverrideRef,
   ) {
     this.moves = moves ? (JSON.parse(JSON.stringify(moves)) as Record<string, Vec3>) : {};
     this.joints = joints ? (JSON.parse(JSON.stringify(joints)) as RigJoints) : ({} as RigJoints);
@@ -577,6 +583,11 @@ export class RigStudio {
       const root = await this.loadBare();
       if (!this.own && !(await applyAutoRigAsync(root, this.joints, this.strokes))) throw new Error("skeletni qo'yib bo'lmadi");
       if (this.own) applyBoneMoves(root, this.moves);
+      // Saved weight repairs: after the base weights, before the chains (as in modelLoader).
+      if (this.weightOverride) {
+        const recipe = overrideRecipe({ autoRigged: !this.own, joints: this.joints, paint: this.strokes, boneMoves: this.moves });
+        this.overrideStatus = await applyWeightOverride(root, this.weightOverride, recipe);
+      }
       this.chainRigs = applyBoneChains(root, this.chains);
       this.rigRoot = root;
       this.placeHolder(this.rigHolder, root);

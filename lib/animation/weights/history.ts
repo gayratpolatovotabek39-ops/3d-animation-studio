@@ -376,6 +376,23 @@ export class WeightHistory {
     }
   }
 
+  /**
+   * Set the skin Restore Original goes back to, before the first step touches
+   * the mesh — e.g. the base skin (auto-rig / imported) when the mesh was
+   * loaded with a saved override already applied. The mesh must match the
+   * copy's layout and size. Throws if the mesh is already in the history.
+   */
+  seedOriginal(mesh: SkinnedMesh, original: SkinData) {
+    if (this.tracks.has(mesh)) throw new Error(`${original.key.path}: already in the history`);
+    const v = skinViews(mesh);
+    if (typeof v === "string") throw new Error(`${original.key.path}: ${v}`);
+    if (!sameLayout(v.index.layout, original.indexLayout) || !sameLayout(v.weight.layout, original.weightLayout) || v.weight.count * INFLUENCES !== original.weight.length)
+      throw new Error(`${original.key.path}: the original does not match the mesh`);
+    this.track(mesh, original);
+    this.rehash([mesh]);
+    this.emit();
+  }
+
   /** Accept changes made outside the history: clears undo / redo (originals stay), re-reads fingerprints. */
   acceptExternalChanges() {
     this.past = [];

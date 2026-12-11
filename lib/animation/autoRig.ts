@@ -25,6 +25,14 @@ import { heatWeights } from "./heatWeights";
  * capes or long weapons follow the nearest bone.
  */
 
+/**
+ * Version of the skin-weight generation (heat weights, rigid parts, bridges,
+ * paint). Bump it whenever a change makes the same joints and paint give
+ * different weights: saved weight repairs made on top of the old weights
+ * (ModelAsset.weightOverride) are then not applied without the user's say.
+ */
+export const AUTO_RIG_VERSION = 1;
+
 export const JOINTS = [
   "hips",
   "spine",

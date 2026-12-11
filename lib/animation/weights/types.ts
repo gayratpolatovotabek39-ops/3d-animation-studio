@@ -157,3 +157,49 @@ export interface WeightSnapshot {
   time: number;
   data: SkinData[];
 }
+
+// ---------- persistent repairs (override.ts) ----------
+
+/** Exact layout of a skin attribute, interleaving included. */
+export interface AttrShape extends SkinLayout {
+  /** null for a plain BufferAttribute; stride / offset (in elements) for an interleaved one. */
+  interleaved: { stride: number; offset: number } | null;
+}
+
+/** Identity of a mesh an override belongs to, and what its data holds. */
+export interface OverrideMeshId {
+  path: string;
+  name: string;
+  order: number;
+  vertexCount: number;
+  /** 64-bit hashes (hex). Positions rounded to 1e-6 of the model's size. */
+  positionHash: string;
+  topologyHash: string;
+  /** Bone names, parents, bind matrices (rounded 1e-5) and bindMatrix. */
+  skeletonHash: string;
+  /** The skin before the override (the weights it was made on top of). */
+  baseSkinHash: string;
+  index: AttrShape;
+  weight: AttrShape;
+  /** Bone names the stored slots refer to (by position in this list). */
+  bones: string[];
+  /** Vertices stored in the binary data. */
+  deltaVertices: number;
+}
+
+/**
+ * Saved weight repairs of a model asset (ModelAsset.weightOverride). The
+ * arrays live in a separate binary file referenced by `src`, stored like a
+ * model file (blob: / data: / idb:), never inside the original model.
+ */
+export interface WeightOverrideRef {
+  version: 1;
+  src: string;
+  bytes: number;
+  savedAt: string;
+  /** Repairs that made it, for the user. */
+  ops: string[];
+  /** How the base weights were made (auto-rig version + joints + paint, or own skeleton + moved joints). */
+  recipe: string;
+  meshes: OverrideMeshId[];
+}

@@ -409,6 +409,12 @@ export interface ModelAsset {
   autoRig?: Record<string, Vec3>;
   /** Weight-paint dabs from the bone studio (🦴 Suyak muharriri), repeated by the auto-rig. */
   autoRigPaint?: { bone: string; p: Vec3; r: number; s: number }[];
+  /**
+   * Saved weight repairs (Weight Repair tab): changed vertices only, in a
+   * separate binary file, applied on top of the base weights while loading
+   * when the mesh, skeleton and recipe still match. See lib/animation/weights/override.ts.
+   */
+  weightOverride?: import("@/lib/animation/weights/types").WeightOverrideRef;
   /** Turn (radians, around Y) that makes the model's front face +Z, so paths drive it nose first. */
   forwardYaw?: number;
   /** Clip whose first frame is the model's pose when no animation plays (its bind pose is broken). */

@@ -4,6 +4,7 @@ import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { captureRig, retargetClip, type RigData } from "@/lib/animation/retarget";
 import { rigWheels } from "@/lib/models/vehicleRig";
+import { applyWeightOverride, overrideCacheKey, overrideRecipe, setOverrideStatus } from "@/lib/animation/weights/override";
 import { applyAutoRigAsync, estimateJoints, hasOwnSkeleton, paintKey, rigKey, type RigJoints } from "@/lib/animation/autoRig";
 import { applyBoneChains, chainsKey, type ChainRig } from "@/lib/animation/boneChains";
 import { applyBoneMoves, boneMovesKey } from "@/lib/animation/boneMoves";
@@ -100,20 +101,28 @@ const parseOnce = (source: ModelSource) => {
 /** Parse (once) the model and all its animation files. Use with React `use()`. */
 export function loadModelAsset(asset: ModelAsset): Promise<LoadedModel> {
   const joints = asset.autoRig as RigJoints | undefined;
-  const key = `${asset.id}:${asset.sources.length}:${rigKey(joints)}:${paintKey(asset.autoRigPaint)}:${asset.vehicle ?? ""}:${chainsKey(asset.boneChains)}:${boneMovesKey(asset.boneMoves)}:${asset.fingerBones === false ? 0 : 1}`;
+  const key = `${asset.id}:${asset.sources.length}:${rigKey(joints)}:${paintKey(asset.autoRigPaint)}:${asset.vehicle ?? ""}:${chainsKey(asset.boneChains)}:${boneMovesKey(asset.boneMoves)}:${asset.fingerBones === false ? 0 : 1}:${overrideCacheKey(asset.weightOverride)}`;
   let p = cache.get(key);
   if (!p) {
     p = Promise.all(asset.sources.map(parseOnce)).then(async (parsed) => {
       const scene = parsed[0].scene;
       // A static model with program-made bones: skin it before reading the rig.
       // Done in steps with pauses: a big statue would otherwise freeze the editor.
-      if (joints) await applyAutoRigAsync(scene, joints, asset.autoRigPaint);
+      const autoRigged = joints ? await applyAutoRigAsync(scene, joints, asset.autoRigPaint) : false;
       // Joints of the model's own skeleton moved in the bone studio.
       try {
         applyBoneMoves(scene, asset.boneMoves);
       } catch (e) {
         console.warn("Moved joints failed", e);
       }
+      // Saved weight repairs, on top of the base weights (before held items, fingers and chains,
+      // which build on them). Applied once here, to the cached model: scene copies share its geometry.
+      if (asset.weightOverride) {
+        const recipe = overrideRecipe({ autoRigged, joints, paint: asset.autoRigPaint, boneMoves: asset.boneMoves });
+        const status = await applyWeightOverride(scene, asset.weightOverride, recipe);
+        if (status.state === "skipped") console.warn(`Saved weight repairs of "${asset.name}" not applied: ${status.reason}`);
+        setOverrideStatus(asset.id, status);
+      } else setOverrideStatus(asset.id, { state: "none" });
       // A sword or spear in the hand moves as one solid piece instead of bending with the arm.
       try {
         rigidifyHeldItems(scene);

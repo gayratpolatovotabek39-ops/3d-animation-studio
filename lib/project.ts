@@ -6,6 +6,7 @@ import type { AudioProject } from "@/types/audio";
 import { useEditorStore } from "@/store/editorStore";
 import { createDefaultScene, useSceneStore } from "@/store/sceneStore";
 import { useSelectionStore } from "@/store/selectionStore";
+import { mapModelFiles } from "@/lib/modelFiles";
 import { dataUrlJsonParts, LARGE_PROJECT_BYTES, readLargeProjectFile } from "@/lib/projectBlobs";
 import type { ModelAsset, MotionAsset, SceneObject, TextureAsset, WorldSettings } from "@/types/scene";
 
@@ -124,14 +125,16 @@ const slot = (i: number) => `__BLOB_${i}__`;
 async function toBlob() {
   const project = serializeProject();
   const blobUrls: string[] = [];
-  project.assets.models = project.assets.models.map((m) => ({
-    ...m,
-    sources: m.sources.map((src) => {
-      if (!src.src.startsWith("blob:")) return src;
-      blobUrls.push(src.src);
-      return { ...src, src: slot(blobUrls.length - 1) };
-    }),
-  }));
+  // Model files and saved weight repairs (in memory as blob: URLs) become placeholders.
+  project.assets.models = await Promise.all(
+    project.assets.models.map((m) =>
+      mapModelFiles(m, (src) => {
+        if (!src.startsWith("blob:")) return src;
+        blobUrls.push(src);
+        return slot(blobUrls.length - 1);
+      }),
+    ),
+  );
   const pieces = JSON.stringify(project).split(/"(__BLOB_\d+__)"/);
   const parts: BlobPart[] = [];
   for (let i = 0; i < pieces.length; i++) {
@@ -225,22 +228,19 @@ export async function autosave() {
   // changing them would leave "idb:" URLs in the live editor (the bone studio
   // and re-rigged models then fail to load the file).
   project.assets.models = await Promise.all(
-    project.assets.models.map(async (m) => ({
-      ...m,
-      sources: await Promise.all(
-        m.sources.map(async (source) => {
-          if (!source.src.startsWith("blob:")) return source;
-          let key = savedBlobKeys.get(source.src);
-          if (!key) {
-            key = crypto.randomUUID();
-            fresh.push({ key, blob: await (await fetch(source.src)).blob() });
-            savedBlobKeys.set(source.src, key);
-          }
-          keep.add(key);
-          return { ...source, src: IDB_PREFIX + key };
-        }),
-      ),
-    })),
+    project.assets.models.map((m) =>
+      mapModelFiles(m, async (src) => {
+        if (!src.startsWith("blob:")) return src;
+        let key = savedBlobKeys.get(src);
+        if (!key) {
+          key = crypto.randomUUID();
+          fresh.push({ key, blob: await (await fetch(src)).blob() });
+          savedBlobKeys.set(src, key);
+        }
+        keep.add(key);
+        return IDB_PREFIX + key;
+      }),
+    ),
   );
 
   const d = await db();
@@ -271,24 +271,29 @@ export async function loadAutosave(): Promise<ProjectFile | null> {
       req.onerror = () => reject(req.error);
     });
     if (!project) return null;
-    // Turn stored model files back into object URLs.
-    for (const m of project.assets?.models ?? []) {
-      m.sources = await Promise.all(
-        m.sources.map(async (source) => {
-          if (!source.src.startsWith(IDB_PREFIX)) return source;
-          const key = source.src.slice(IDB_PREFIX.length);
-          const blob = await new Promise<Blob | undefined>((resolve, reject) => {
-            const req = d.transaction(BLOBS).objectStore(BLOBS).get(key);
-            req.onsuccess = () => resolve(req.result as Blob | undefined);
-            req.onerror = () => reject(req.error);
-          });
-          if (!blob) throw new Error("A saved model file is missing.");
-          const url = URL.createObjectURL(blob);
-          savedBlobKeys.set(url, key);
-          return { ...source, src: url };
-        }),
+    // Turn stored model files (and saved weight repairs) back into object URLs.
+    if (project.assets?.models)
+      project.assets.models = await Promise.all(
+        project.assets.models.map((m) =>
+          mapModelFiles(m, async (src, kind) => {
+            if (!src.startsWith(IDB_PREFIX)) return src;
+            const key = src.slice(IDB_PREFIX.length);
+            const blob = await new Promise<Blob | undefined>((resolve, reject) => {
+              const req = d.transaction(BLOBS).objectStore(BLOBS).get(key);
+              req.onsuccess = () => resolve(req.result as Blob | undefined);
+              req.onerror = () => reject(req.error);
+            });
+            if (!blob) {
+              // A missing model file is fatal; missing repairs only mean the repairs are not applied (the loader says why).
+              if (kind === "override") return "missing:" + key;
+              throw new Error("A saved model file is missing.");
+            }
+            const url = URL.createObjectURL(blob);
+            savedBlobKeys.set(url, key);
+            return url;
+          }),
+        ),
       );
-    }
     return project;
   } finally {
     d.close();

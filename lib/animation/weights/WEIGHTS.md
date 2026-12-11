@@ -253,3 +253,54 @@ runRepairJob → WeightHistory.apply  (one job = one step, atomic)
 Main-thread work per job, still on the main thread with a real worker: copying
 the skin (one block copy) and positions, checking the result, and the
 history's commit and fingerprints — O(n), about 70 ms for 160,000 vertices.
+
+## Saved repairs (`override.ts`, `ModelAsset.weightOverride`)
+
+**What is stored.** Only vertices whose skin differs from the *base skin*
+(auto-rig + paint, or the imported file's weights, after moved joints — before
+held items, finger bones and bone chains, which are rebuilt from their own
+settings on every load). JSON part `WeightOverrideRef` on the asset: version,
+recipe, ops, and per mesh its identity (path, name, order, vertex count,
+position / topology / skeleton / base-skin hashes, exact `skinIndex` and
+`skinWeight` layouts incl. interleaved stride / offset, bone names used,
+stored vertex count). Binary part (`src`): header `WOVR`, version, then per
+mesh vertex ids (u32), 4 slots per vertex as positions in the bone-name list
+(u16), 4 weights per vertex in the attribute's own type. The original model
+file is never touched.
+
+**Where.** `src` is a `blob:` URL like a model source and travels the same way
+(`lib/modelFiles.ts`): embedded as base64 in a saved project file, stored once
+in IndexedDB by autosave (`idb:`), turned back into a `blob:` URL on load. A
+missing override file on autosave load only skips the repairs.
+
+**Recipe.** `auto-rig:v<AUTO_RIG_VERSION>:<joints>:<paint>` or
+`own:<moved joints>`. A different recipe → not applied (stale "recipe"), never
+"apply anyway". Bump `AUTO_RIG_VERSION` in autoRig.ts when weight generation
+changes.
+
+**Loading** (`applyWeightOverride`, in modelLoader after the base skin and in
+the bone studio's `ensureRig` at the same point), in 8 ms slices:
+1. version and recipe; 2. binary checked against the JSON (sizes, kinds,
+sorted in-range vertex ids, bone slots in range, no extra bytes);
+3. each mesh matched by path, else by a *unique* mesh with identical geometry
+(several → refused); vertex count, positions, topology, skeleton (names,
+parents, bind matrices, bindMatrix) and exact layouts must match;
+4. base skin: if it differs (same recipe, e.g. a browser computing the
+auto-rig slightly differently) → not applied, status `stale: "base",
+canApplyAnyway: true`; only `acceptCurrentBase(ref, status)` — an explicit
+user action — records the new base so it applies;
+5. bones mapped by name (must exist once, fit the index type); replacement
+arrays prepared for every mesh and every stored vertex checked valid;
+6. one `commitRepairs` for all meshes (all or none).
+Any failure → status `skipped` with the reason, the model exactly as without
+the override, the override kept on the asset.
+
+**Shared geometry.** The loader applies it once, to the cached model; scene
+copies (`SkeletonUtils.clone`) share that geometry. Applying a second time is
+refused by the base-skin check (the base is then the repaired skin).
+
+**Saved vs. unsaved.** WeightHistory is the session's undo / redo, never
+saved. Saving the bone studio builds the override from the current skin
+against the base copy (`buildOverride`); nothing changed → no override.
+`history.seedOriginal(mesh, base)` makes Restore Original go back to the base
+skin when the mesh was loaded with an override.

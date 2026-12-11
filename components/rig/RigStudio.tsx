@@ -83,6 +83,7 @@ function StudioWindow({ objectId, asset }: { objectId: string; asset: ModelAsset
       },
       asset.forwardYaw ?? 0,
       asset.boneMoves,
+      asset.weightOverride,
     );
     // The panel appears once the model is loaded (and only for the live studio: React may mount twice).
     void st.init().then(() => {
