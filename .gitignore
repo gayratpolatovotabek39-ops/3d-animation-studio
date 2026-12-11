@@ -47,3 +47,4 @@ next-env.d.ts
 
 # Mixamo characters: free to use in your videos, but Adobe does not allow re-sharing the files
 /public/models/people/chars/
+lib/face/__fixtures__/facecap.glb
