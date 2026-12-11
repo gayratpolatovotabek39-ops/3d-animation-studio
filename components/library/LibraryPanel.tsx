@@ -203,6 +203,7 @@ function MyModels() {
         {busy ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
         {busy ? "Loading…" : "Import model (.glb .gltf .fbx)"}
       </button>
+      <p className="mt-0.5 text-center text-[10px] text-ed-muted">Up to 1 GB · big files take a while</p>
       <input ref={fileRef} type="file" accept={MODEL_ACCEPT} className="hidden" onChange={onFile} />
       {error && <p className="mt-1 text-[10px] text-red-300">{error}</p>}
       {mine.length > 0 && (

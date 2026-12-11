@@ -119,7 +119,7 @@ const slot = (i: number) => `__BLOB_${i}__`;
 /**
  * The project file. Models imported this session live in memory as blob: URLs;
  * they are embedded as base64 data URLs, written piece by piece so even a
- * 500 MB model never has to exist as one giant string.
+ * 1 GB model never has to exist as one giant string.
  */
 async function toBlob() {
   const project = serializeProject();
@@ -221,21 +221,27 @@ export async function autosave() {
   // Model files are stored as Blobs in their own store (written once, not on every edit).
   const fresh: { key: string; blob: Blob }[] = [];
   const keep = new Set<string>();
-  for (const m of project.assets.models) {
-    m.sources = await Promise.all(
-      m.sources.map(async (source) => {
-        if (!source.src.startsWith("blob:")) return source;
-        let key = savedBlobKeys.get(source.src);
-        if (!key) {
-          key = crypto.randomUUID();
-          fresh.push({ key, blob: await (await fetch(source.src)).blob() });
-          savedBlobKeys.set(source.src, key);
-        }
-        keep.add(key);
-        return { ...source, src: IDB_PREFIX + key };
-      }),
-    );
-  }
+  // New model objects: serializeProject hands out the store's own assets, and
+  // changing them would leave "idb:" URLs in the live editor (the bone studio
+  // and re-rigged models then fail to load the file).
+  project.assets.models = await Promise.all(
+    project.assets.models.map(async (m) => ({
+      ...m,
+      sources: await Promise.all(
+        m.sources.map(async (source) => {
+          if (!source.src.startsWith("blob:")) return source;
+          let key = savedBlobKeys.get(source.src);
+          if (!key) {
+            key = crypto.randomUUID();
+            fresh.push({ key, blob: await (await fetch(source.src)).blob() });
+            savedBlobKeys.set(source.src, key);
+          }
+          keep.add(key);
+          return { ...source, src: IDB_PREFIX + key };
+        }),
+      ),
+    })),
+  );
 
   const d = await db();
   try {

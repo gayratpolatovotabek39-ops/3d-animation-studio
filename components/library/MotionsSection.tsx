@@ -57,21 +57,32 @@ export function MotionsSection() {
     if (!targets.length) return setMessage({ text: "Select a character first, then click the motion.", error: true });
 
     const skipped: string[] = [];
+    const broken: string[] = [];
     for (const o of targets) {
       const asset = models[o.modelId];
+      const loaded = asset
+        ? await loadModelAsset(asset).catch((err) => {
+            console.warn(`Could not load "${o.name}"`, err);
+            return null;
+          })
+        : null;
+      if (!loaded) {
+        broken.push(o.name);
+        continue;
+      }
       // A model without a humanoid skeleton (rigid figures, props) can't play it.
-      const loaded = asset ? await loadModelAsset(asset).catch(() => null) : null;
-      if (!loaded || !motionClipFor(loaded, m)) {
+      if (!motionClipFor(loaded, m)) {
         skipped.push(o.name);
         continue;
       }
       addStrip(o.id, motionClipName(m.id), { loop: motionLoops(m) });
     }
-    setMessage(
-      skipped.length
-        ? { text: `${skipped.join(", ")}: no humanoid skeleton, so this motion can't drive it.`, error: true }
-        : null,
-    );
+    const problems = [
+      broken.length && `${broken.join(", ")}: the model file could not be loaded (import it again).`,
+      skipped.length &&
+        `${skipped.join(", ")}: odam skeleti topilmadi. Properties › 🦴 Suyaklar › Suyak muharriri: bo'g'imlarni joylab, "Saqlash va sahnaga qo'llash"ni bosing.`,
+    ].filter(Boolean);
+    setMessage(problems.length ? { text: problems.join(" "), error: true } : null);
   };
 
   return (

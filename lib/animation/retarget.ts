@@ -140,6 +140,193 @@ function keyedBones(objs: Object3D[]) {
   return { byKey, spine };
 }
 
+// ---------- structural matching (names that say nothing: "Bone.003", "Joint12"…) ----------
+
+type Keyed = ReturnType<typeof keyedBones>;
+
+/**
+ * Body parts found from the skeleton's shape, for rigs whose bone names don't
+ * tell the body part. Hips: where two chains go down (legs) and one goes up
+ * (spine). Arms: the chains that leave the spine sideways; the spine goes on
+ * up to the neck and head. Left is +X for a model facing +Z (as Mixamo),
+ * flipped when the toes point the other way. Null if it isn't a humanoid.
+ */
+function structuralBones(objs: Object3D[]): Keyed | null {
+  const inRig = new Set(objs);
+  const pos = new Map(objs.map((o) => [o, o.getWorldPosition(new Vector3())]));
+  const P = (o: Object3D) => pos.get(o)!;
+  const kids = (o: Object3D) => o.children.filter((c) => inRig.has(c));
+  const subCache = new Map<Object3D, Object3D[]>();
+  const sub = (o: Object3D): Object3D[] => {
+    let s = subCache.get(o);
+    if (!s) subCache.set(o, (s = [o, ...kids(o).flatMap(sub)]));
+    return s;
+  };
+  const minY = (o: Object3D) => Math.min(...sub(o).map((n) => P(n).y));
+  const maxY = (o: Object3D) => Math.max(...sub(o).map((n) => P(n).y));
+  const ys = objs.map((o) => P(o).y);
+  const H = Math.max(...ys) - Math.min(...ys);
+  if (!(H > 1e-6)) return null;
+
+  // Leg fork: a node with two chains reaching far down, on opposite sides.
+  // (Relative to the node's height above the floor: chibi figures have short legs.)
+  const floor = Math.min(...ys);
+  const downKids = (o: Object3D) => {
+    const above = P(o).y - floor;
+    return above < 0.1 * H ? [] : kids(o).filter((c) => minY(c) < P(o).y - 0.6 * above);
+  };
+  const lowest = (o: Object3D) => sub(o).reduce((a, b) => (P(b).y < P(a).y ? b : a));
+  let fork: Object3D | null = null;
+  for (const o of objs) {
+    const d = downKids(o);
+    if (d.length < 2) continue;
+    const xs = d.map((c) => P(lowest(c)).x - P(o).x);
+    if (Math.min(...xs) < 0 && Math.max(...xs) > 0 && (!fork || sub(o).length > sub(fork).length)) fork = o;
+  }
+  if (!fork) return null;
+  // Hips: the fork, or the nearest node above it where the spine leaves upwards.
+  const upKid = (o: Object3D) =>
+    kids(o)
+      .filter((c) => maxY(c) > P(o).y + 0.2 * H && !downKids(o).includes(c))
+      .sort((a, b) => maxY(b) - maxY(a))[0];
+  let hips: Object3D | null = fork;
+  while (hips && !upKid(hips)) hips = hips.parent && inRig.has(hips.parent) ? hips.parent : null;
+  if (!hips) return null;
+  const hx = P(hips).x;
+
+  /** Every node a chain walked through, zero-length duplicates included. */
+  const walked = new Set<Object3D>();
+  /** Follow the child chosen by `score` (highest wins) down to a leaf; skip zero-length duplicates. */
+  const chain = (start: Object3D, score: (c: Object3D) => number) => {
+    const path = [start];
+    walked.add(start);
+    for (let cur = start; ; ) {
+      const ks = kids(cur);
+      if (!ks.length) break;
+      cur = ks.reduce((a, b) => (score(b) > score(a) ? b : a));
+      walked.add(cur);
+      if (P(cur).distanceToSquared(P(path[path.length - 1])) > 1e-10) path.push(cur);
+      else path[path.length - 1] = cur; // same joint twice (helper bones): keep the deeper node
+    }
+    return path;
+  };
+
+  const byKey = new Map<string, Object3D>();
+  const legs = downKids(fork)
+    .sort((a, b) => minY(a) - minY(b))
+    .slice(0, 2)
+    .map((c) => chain(c, (k) => -minY(k)));
+
+  // Facing: toes point forward. Default +Z (left = +X).
+  let facing = 1;
+  const legParts = legs.map((p) => {
+    const top = P(p[0]).y, ground = P(p[p.length - 1]).y, len = top - ground;
+    let foot = p.findIndex((n, i) => i >= 2 && P(n).y < ground + 0.2 * len);
+    if (foot < 0) foot = p.length - 1;
+    let knee = -1;
+    for (let i = 1; i < foot; i++) if (knee < 0 || Math.abs(P(p[i]).y - (top + ground) / 2) < Math.abs(P(p[knee]).y - (top + ground) / 2)) knee = i;
+    const toe = foot + 1 < p.length ? p[foot + 1] : null;
+    return { p, foot, knee, toe };
+  });
+  const toeDz = legParts.filter((l) => l.toe).map((l) => P(l.toe!).z - P(l.p[l.foot]).z);
+  if (toeDz.length && toeDz.reduce((a, b) => a + b, 0) < 0) facing = -1;
+  const sideOf = (x: number) => ((x - hx) * facing > 0 ? "L" : "R");
+
+  for (const l of legParts) {
+    if (l.knee < 1) return null; // no knee: not a leg
+    const side = sideOf(P(lowest(l.p[0])).x);
+    byKey.set(`upleg.${side}`, l.p[0]);
+    byKey.set(`leg.${side}`, l.p[l.knee]);
+    byKey.set(`foot.${side}`, l.p[l.foot]);
+    if (l.toe) byKey.set(`toe.${side}`, l.toe);
+  }
+  if (!byKey.has("upleg.L") || !byKey.has("upleg.R")) return null;
+  byKey.set("hips", hips);
+
+  // Spine up to the head; arms leave it sideways.
+  walked.clear();
+  const up = chain(upKid(hips)!, (k) => maxY(k));
+  const onSpine = new Set(walked);
+  // How far a branch reaches from a point (arms may hang down, so not just sideways).
+  const reachFrom = (from: Vector3) => (o: Object3D) => Math.max(...sub(o).map((n) => P(n).distanceTo(from)));
+  const arms = new Map<string, { root: Object3D; at: number; reach: number }>();
+  [hips, ...up].forEach((n, i) => {
+    if (n === hips) return; // legs and tails leave the hips
+    for (const c of kids(n)) {
+      if (onSpine.has(c)) continue;
+      const r = reachFrom(P(n))(c);
+      const far = sub(c).reduce((a, b) => (P(b).distanceTo(P(n)) > P(a).distanceTo(P(n)) ? b : a));
+      if (r < 0.2 * H || Math.abs(P(far).x - hx) < 0.05 * H || sub(c).length < 3) continue;
+      const side = sideOf(P(far).x);
+      // The longest branch on each side is the arm (hair, capes, breasts are shorter).
+      if (!arms.has(side) || r > arms.get(side)!.reach) arms.set(side, { root: c, at: i - 1, reach: r });
+    }
+  });
+  const chestAt = Math.max(arms.get("L")?.at ?? -1, arms.get("R")?.at ?? -1);
+  if (chestAt < 0) return null; // arms must leave the spine, not the hips
+  const spine = up.slice(0, chestAt + 1);
+  const headPath = up.slice(chestAt + 1);
+  if (headPath.length >= 2) {
+    byKey.set("neck", headPath[0]);
+    byKey.set("head", headPath[1]);
+  } else if (headPath.length === 1) byKey.set("head", headPath[0]);
+
+  for (const [side, { root }] of arms) {
+    const p = chain(root, reachFrom(P(root)));
+    const seg = (i: number) => P(p[i]).distanceTo(P(p[i + 1]));
+    let a = p;
+    const armLen = p.slice(0, -1).reduce((n, _, i) => n + seg(i), 0);
+    // A collar bone is short, or starts right next to the spine (long on chibi figures).
+    const nearAxis = Math.abs(P(p[0]).x - hx) < 0.3 * Math.abs(P(p[1]).x - hx);
+    if (p.length >= 4 && (seg(0) < 0.33 * armLen || nearAxis)) {
+      byKey.set(`shoulder.${side}`, p[0]); // a short collar bone first
+      a = p.slice(1);
+    }
+    if (a.length < 3) continue;
+    const total = Math.max(...sub(a[0]).map((n) => P(n).distanceTo(P(a[0]))));
+    const d = a.map((n) => P(n).distanceTo(P(a[0])) / total);
+    const near = (target: number, from: number) => {
+      let best = -1;
+      for (let i = from; i < a.length; i++) if (best < 0 || Math.abs(d[i] - target) < Math.abs(d[best] - target)) best = i;
+      return best;
+    };
+    const fore = near(0.4, 1);
+    // The hand is where the fingers fork; without fingers, about three quarters along.
+    let hand = a.findIndex((n, i) => i > fore && kids(n).length >= 2);
+    if (hand < 0) hand = near(0.76, fore + 1);
+    if (hand < 0) continue;
+    byKey.set(`upperarm.${side}`, a[0]);
+    byKey.set(`forearm.${side}`, a[fore]);
+    byKey.set(`hand.${side}`, a[hand]);
+  }
+
+  // Sanity: legs start at the hips and go down, arms start well above them,
+  // the head is on top. Anything else (a figure lying down, a creature) is
+  // better reported than animated wrongly.
+  const y = (k: string) => (byKey.has(k) ? P(byKey.get(k)!).y : NaN);
+  const hy = P(hips).y;
+  for (const s of ["L", "R"]) {
+    if (!(Math.abs(y(`upleg.${s}`) - hy) < 0.25 * H && y(`foot.${s}`) < y(`leg.${s}`) && y(`leg.${s}`) < y(`upleg.${s}`))) return null;
+    if (byKey.has(`upperarm.${s}`) && !(y(`upperarm.${s}`) > hy + 0.15 * H)) return null;
+  }
+  const top = byKey.get("head") ?? spine[spine.length - 1];
+  if (!top || spine.some((n) => P(n).y > P(top).y + 1e-6) || !byKey.has("upperarm.L") || !byKey.has("upperarm.R")) return null;
+  return { byKey, spine };
+}
+
+/** Body parts by bone name; by the skeleton's shape when the names don't tell. */
+function humanoidBones(objs: Object3D[]): Keyed {
+  const named = keyedBones(objs);
+  if (named.byKey.has("hips") && named.byKey.size >= 8) return named;
+  try {
+    const shaped = structuralBones(objs);
+    if (shaped && shaped.byKey.size > named.byKey.size) return shaped;
+  } catch (err) {
+    console.warn("Skeleton shape check failed", err);
+  }
+  return named;
+}
+
 interface Pair {
   t: Object3D;
   s: Object3D;
@@ -147,8 +334,8 @@ interface Pair {
 }
 
 function matchBones(src: Object3D[], tgt: Object3D[]): Pair[] {
-  const S = keyedBones(src);
-  const T = keyedBones(tgt);
+  const S = humanoidBones(src);
+  const T = humanoidBones(tgt);
   const pairs: Pair[] = [];
   for (const [key, t] of T.byKey) {
     const s = S.byKey.get(key);

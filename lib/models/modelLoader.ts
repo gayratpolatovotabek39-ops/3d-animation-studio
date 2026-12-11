@@ -20,7 +20,7 @@ import type { ClipInfo, ModelAsset, ModelFormat, ModelSource } from "@/types/sce
  */
 
 export const MODEL_ACCEPT = ".glb,.gltf,.fbx";
-export const MAX_MODEL_BYTES = 500 * 1024 * 1024;
+export const MAX_MODEL_BYTES = 1024 * 1024 * 1024; // 1 GB
 
 export interface ParsedSource {
   scene: Object3D;
@@ -281,7 +281,7 @@ function fileToSource(file: File): ModelSource {
   const format = formatFromName(file.name);
   if (!format) throw new Error("Use a .glb, .gltf (single file) or .fbx file.");
   if (file.size > MAX_MODEL_BYTES) {
-    throw new Error(`File is larger than ${MAX_MODEL_BYTES / 1024 / 1024} MB.`);
+    throw new Error(`File is ${(file.size / 1024 ** 3).toFixed(2)} GB; the limit is 1 GB.`);
   }
   return { name: file.name, format, src: URL.createObjectURL(file) };
 }

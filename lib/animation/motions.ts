@@ -1,6 +1,6 @@
 import { AnimationClip } from "three";
 import { captureRig, retargetClip } from "@/lib/animation/retarget";
-import { formatFromName, MAX_MODEL_BYTES, parseSource, readDataUrl, usableClips, type LoadedModel } from "@/lib/models/modelLoader";
+import { formatFromName, MAX_MODEL_BYTES, parseSource, usableClips, type LoadedModel } from "@/lib/models/modelLoader";
 import type { ModelAsset, MotionAsset } from "@/types/scene";
 
 /**
@@ -25,8 +25,10 @@ const round = (v: number) => Math.round(v * 1e5) / 1e5;
 export async function createMotionAssets(file: File): Promise<MotionAsset[]> {
   const format = formatFromName(file.name);
   if (!format) throw new Error(`${file.name}: use an .fbx, .glb or .gltf file.`);
-  if (file.size > MAX_MODEL_BYTES) throw new Error(`${file.name}: larger than 80 MB.`);
-  const parsed = await parseSource({ name: file.name, format, src: await readDataUrl(file) });
+  if (file.size > MAX_MODEL_BYTES) throw new Error(`${file.name}: larger than 1 GB.`);
+  // Object URL, not a data URL: a big file as base64 would not fit in one string.
+  const src = URL.createObjectURL(file);
+  const parsed = await parseSource({ name: file.name, format, src }).finally(() => URL.revokeObjectURL(src));
   const clips = usableClips(parsed.animations);
   if (!clips.length) throw new Error(`${file.name}: no animation in this file.`);
   const rig = captureRig(parsed.scene);
