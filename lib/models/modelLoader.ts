@@ -11,6 +11,7 @@ import { applyBoneMoves, boneMovesKey } from "@/lib/animation/boneMoves";
 import { rigidifyHeldItems } from "@/lib/animation/rigidParts";
 import { applyFingerBones, NO_FINGERS, type FingerRig } from "@/lib/animation/fingers";
 import { findLookRig, type LookRig } from "@/lib/animation/lookAt";
+import { findFaceRig, type FaceRig } from "@/lib/face/faceRig";
 import type { ClipInfo, ModelAsset, ModelFormat, ModelSource } from "@/types/scene";
 import { findInvalidBoneIndices, installSafeSkinning, nameUnnamedBones } from "@/lib/models/skinSafety";
 import { nameUnnamedFbxModels } from "@/lib/models/fbxNames";
@@ -46,6 +47,8 @@ export interface LoadedModel {
   fingers: FingerRig;
   /** Head, neck, chest and eye bones for the look-at system (null: no head bone). */
   look: LookRig | null;
+  /** 🙂 Morph targets and facial bones the face system can drive (null: vehicles, or detection failed). */
+  face: FaceRig | null;
 }
 
 /** FBX files often carry an extra empty "Take 001": skip clips with no motion. */
@@ -175,6 +178,14 @@ export function loadModelAsset(asset: ModelAsset): Promise<LoadedModel> {
         } catch (e) {
           console.warn("Look bones failed", e);
         }
+      // 🙂 Face: blendshapes / facial bones (read-only detection).
+      let face: FaceRig | null = null;
+      if (!asset.vehicle)
+        try {
+          face = findFaceRig(scene);
+        } catch (e) {
+          console.warn("Face detection failed", e);
+        }
       // Wings, tails… drawn by the user get their own bones.
       let chains: ChainRig[] = [];
       try {
@@ -201,7 +212,7 @@ export function loadModelAsset(asset: ModelAsset): Promise<LoadedModel> {
         const other = sameRig ? null : retargetClip(clip, captureRig(parsed[info.source].scene), rig);
         clips.set(info.name, other ?? byName);
       }
-      return { scene, clips, rig, chains, fingers, look };
+      return { scene, clips, rig, chains, fingers, look, face };
     });
     cache.set(key, p);
   } else for (const s of asset.sources) handoff.delete(s.src); // already loaded: nothing to hand over
