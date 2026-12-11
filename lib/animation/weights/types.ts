@@ -39,13 +39,17 @@ export type WeightIssueKind =
   | "missing-skinWeight"
   | "bad-format"
   | "count-mismatch"
-  | "malformed";
+  | "malformed"
+  | "bad-skeleton"
+  | "no-skinned-mesh";
 
 /**
  * Identity of one skinned mesh inside a model. Hashes are filled in by the
  * override stage (7); validation only needs path / order / vertexCount.
  */
 export interface MeshKey {
+  /** The mesh's own name (may be empty or repeated). */
+  name: string;
   /** Names from the model root down to the mesh, with a sibling index where names repeat (e.g. "Armature/Body#0"). */
   path: string;
   /** Position in a depth-first traversal of the model's skinned meshes. */
@@ -54,7 +58,8 @@ export interface MeshKey {
 }
 
 export interface WeightIssue {
-  mesh: MeshKey;
+  /** null for a problem of the whole model (e.g. it has no skinned mesh). */
+  mesh: MeshKey | null;
   /** Vertex index, or null for a whole-mesh problem (missing attribute, bad format…). */
   vertex: number | null;
   /** Bone index (into the mesh skeleton), when the problem is one influence. */
@@ -77,18 +82,24 @@ export interface Tolerances {
   zeroEps: number;
   /** An influence at or below this counts as no influence. */
   minInfluence: number;
+  /** More influences than this on one vertex is "too-many-influences" (three.js uses at most 4). */
+  maxInfluences: number;
 }
 
 export const DEFAULT_TOLERANCES: Tolerances = {
   sumEps: 1e-3,
   zeroEps: 1e-6,
   minInfluence: 1e-6,
+  maxInfluences: 4,
 };
 
 export interface MeshSummary {
   mesh: MeshKey;
   vertices: number;
+  /** Vertices with no error and no warning. */
   validVertices: number;
+  /** false when the attributes are missing or unreadable, so no vertex could be checked. */
+  checked: boolean;
   boneCount: number;
   weightLayout: SkinLayout | null;
   indexLayout: SkinLayout | null;
@@ -96,14 +107,18 @@ export interface MeshSummary {
 
 export interface ValidationReport {
   meshes: MeshSummary[];
+  tolerances: Tolerances;
   totalVertices: number;
   validVertices: number;
+  /** Issues by severity (complete, even when the list is capped). */
   errorCount: number;
+  warningCount: number;
+  infoCount: number;
   byKind: Partial<Record<WeightIssueKind, number>>;
   /** Detailed list, capped (see `truncated`); counts in byKind are always complete. */
   issues: WeightIssue[];
   truncated: boolean;
-  /** Per mesh (MeshKey.path): 1 = vertex has a problem. For the viewport overlay. */
+  /** Per mesh (MeshKey.path), per vertex: 0 fine, 1 warning, 2 error. For the viewport overlay. */
   badVertices: Record<string, Uint8Array>;
 }
 

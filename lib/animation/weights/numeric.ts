@@ -19,7 +19,7 @@ import { INFLUENCES, type SkinArrayKind, type SkinLayout } from "./types";
  */
 export const FLOAT32_SUM_TOL = 2 ** -25;
 
-type AnyTyped =
+export type AnyTyped =
   | Float32Array
   | Float64Array
   | Uint8Array
@@ -90,7 +90,11 @@ export function maxIndexFor(kind: SkinArrayKind): number {
  * Non-normalized integers are read raw (that layout is reported as invalid).
  */
 export function readWeights(array: AnyTyped, layout: SkinLayout, v: number, out: Float64Array): Float64Array {
-  const o = v * layout.itemSize;
+  return readWeightsAt(array, layout, v * layout.itemSize, out);
+}
+
+/** {@link readWeights} from element offset `o` (interleaved buffers: v * stride + offset). */
+export function readWeightsAt(array: AnyTyped, layout: SkinLayout, o: number, out: Float64Array): Float64Array {
   const max = layout.normalized ? unsignedMax(layout.kind) : 0;
   for (let k = 0; k < INFLUENCES; k++) {
     const q = array[o + k];

@@ -65,3 +65,28 @@ array object**. Nothing is ever converted to another type.
 Float32 → Uint16 → Float32 changes each slot by less than 1/65535 (tested);
 skinning the same mesh with Float32 and Uint16 weights moves vertices by less
 than 1e-4 of the model's size (tested).
+
+## Validator (`validate.ts`)
+
+Read-only: it reads arrays and matrices and writes nothing (no values, no
+`needsUpdate`, no world matrices), and never picks a bone for a vertex.
+Regular and interleaved attributes are read; extra glTF sets appear as
+`joints_1` / `weights_1` (GLTFLoader lower-cases them) and three.js ignores them.
+
+| Kind | Severity | When |
+|---|---|---|
+| `nan`, `infinite`, `negative` | error | a weight is NaN, ±Infinity or below 0 (no sum check on that vertex) |
+| `zero-sum` | error | the four weights add up to ≤ `zeroEps` |
+| `bad-sum` | warning / error | \|sum − 1\| > `sumEps`; error when > 0.1 |
+| `bad-bone-index` | error / warning | index not finite, not whole, < 0 or ≥ bone count; error when its slot has weight, warning when it is empty |
+| `duplicate-bone` | warning | the same bone in two weighted slots |
+| `too-many-influences` | warning | weight in `weights_1…`, or more weighted slots than `maxInfluences` |
+| `missing-skinIndex`, `missing-skinWeight` | error | attribute absent (vertices not checked) |
+| `bad-format` | error | layout rules above broken, itemSize ≠ 4, or more bones than the index type can address |
+| `count-mismatch` | error | attribute count ≠ position count (vertices past the shortest one are marked as errors) |
+| `malformed` | error | not a typed array, length not a multiple of itemSize, no position |
+| `bad-skeleton` | error / info | no skeleton, missing bone, bind matrix count / NaN / not invertible; repeated bone names are info |
+| `no-skinned-mesh` | info | the model has none |
+
+A vertex is **valid** when it has no error and no warning. `badVertices`
+marks each vertex 0 (fine), 1 (warning) or 2 (error) for the overlay.
