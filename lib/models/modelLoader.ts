@@ -12,6 +12,11 @@ import { rigidifyHeldItems } from "@/lib/animation/rigidParts";
 import { applyFingerBones, NO_FINGERS, type FingerRig } from "@/lib/animation/fingers";
 import { findLookRig, type LookRig } from "@/lib/animation/lookAt";
 import type { ClipInfo, ModelAsset, ModelFormat, ModelSource } from "@/types/scene";
+import { findInvalidBoneIndices, installSafeSkinning, nameUnnamedBones } from "@/lib/models/skinSafety";
+
+// A skin that points at bones that do not exist must not crash sizing, culling or picking
+// (the bad influences stay in the data, for Weight Repair to find and fix).
+installSafeSkinning();
 
 /**
  * Loading user-imported models. Imported files are held in memory as object
@@ -54,13 +59,25 @@ export function formatFromName(fileName: string): ModelFormat | null {
 
 export async function parseSource(source: ModelSource): Promise<ParsedSource> {
   const buffer = await (await fetch(source.src)).arrayBuffer();
+  return parseBuffer(buffer, source);
+}
+
+/** Parse model bytes (GLB / glTF / FBX). Warns about skins that refer to missing bones. */
+export async function parseBuffer(buffer: ArrayBuffer, source: Pick<ModelSource, "format" | "name">): Promise<ParsedSource> {
+  let out: ParsedSource;
   if (source.format === "fbx") {
     const group = new FBXLoader().parse(buffer, "");
-    return { scene: group, animations: group.animations };
+    out = { scene: group, animations: group.animations };
+  } else {
+    // Meshopt: compressed meshes (the bundled people models use it).
+    const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(buffer, "");
+    out = { scene: gltf.scene, animations: gltf.animations };
   }
-  // Meshopt: compressed meshes (the bundled people models use it).
-  const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(buffer, "");
-  return { scene: gltf.scene, animations: gltf.animations };
+  const named = nameUnnamedBones(out.scene, out.animations);
+  if (named) console.warn(`${source.name}: ${named} bones had no name; named Bone_0, Bone_1… (stable for this file).`);
+  for (const r of findInvalidBoneIndices(out.scene))
+    console.warn(`${source.name}: ${r.vertices} vertices of "${r.mesh}" are weighted to bones that do not exist (skeleton has ${r.boneCount}). Fix them in Rig Studio → Weight Repair → Remove Invalid.`);
+  return out;
 }
 
 /**

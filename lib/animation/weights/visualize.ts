@@ -18,14 +18,16 @@
  * which also disposes everything the visualizer created.
  */
 import { DataTexture, MeshLambertMaterial, NearestFilter, RGBAFormat, UnsignedByteType, type Material, type SkinnedMesh, type WebGLProgramParametersWithUniforms } from "three";
-import { INFLUENCES } from "./types";
-import type { MeshKey, SkinData, Tolerances } from "./types";
+import type { MeshKey, Tolerances } from "./types";
 import { COLORS_GLSL } from "./colors";
 import { validateMeshesSteps } from "./validate";
 import { extractSkin } from "./repair";
-import { unsignedMax } from "./numeric";
-import { type Topology, topologySteps, geometryArrays } from "./topology";
-import { CHUNK, Cancelled, type Steps, drive } from "./progress";
+import { topologySteps, geometryArrays } from "./topology";
+import { seamStrengthSteps } from "./seams";
+
+export { seamStrengthSteps };
+import { Cancelled, drive } from "./progress";
+import type { SeamRunner } from "./runner";
 
 export type VizMode = "boneWeight" | "distribution" | "dominant" | "heatmap" | "problems" | "seams";
 const MODE_ID: Record<VizMode, number> = { boneWeight: 0, distribution: 1, dominant: 2, heatmap: 3, problems: 4, seams: 5 };
@@ -48,67 +50,6 @@ export const DEFAULT_VIZ: VizOptions = { mode: "boneWeight", bone: null, range: 
 export const DATA_WIDTH = 2048;
 
 // ---------- per-vertex data (CPU, in steps) ----------
-
-/**
- * Seam strength per vertex: the largest difference between its weight
- * distribution and a neighbour's (half the L1 distance of bone → weight maps,
- * 0 = same, 1 = no bone in common), over edge neighbours and seam twins —
- * not across disconnected parts. 0–255.
- */
-export function* seamStrengthSteps(data: SkinData, topo: Topology): Steps<Uint8Array> {
-  const n = data.weight.length / INFLUENCES;
-  // Read in the same slices as the rest (decoding the whole mesh up front was one long pause on large meshes).
-  // Same values as decodeSkin: q / max for normalized integers.
-  const max = data.weightLayout.normalized ? unsignedMax(data.weightLayout.kind) : 0;
-  const src = data.weight;
-  // Each vertex as at most 4 (bone, weight) pairs with every bone once (duplicates merged); bone −1 = empty.
-  const B = new Float64Array(n * INFLUENCES);
-  const X = new Float64Array(n * INFLUENCES);
-  for (let v = 0; v < n; v++) {
-    if (v % CHUNK === 0) yield { phase: "seams: weights", done: v, total: n, frac: v / n / 2 };
-    const o = v * INFLUENCES;
-    B[o] = B[o + 1] = B[o + 2] = B[o + 3] = -1;
-    let m = 0;
-    for (let k = 0; k < INFLUENCES; k++) {
-      const w = max > 0 ? src[o + k] / max : src[o + k];
-      if (!(w > 0)) continue; // zero, negative, NaN: no influence
-      const b = data.index[o + k];
-      let j = 0;
-      while (j < m && B[o + j] !== b) j++;
-      if (j === m) {
-        B[o + m] = b;
-        X[o + m] = 0;
-        m++;
-      }
-      X[o + j] += w;
-    }
-  }
-  /** Half the L1 distance between two vertices' bone → weight maps: 0 same, 1 nothing in common. */
-  const dist = (a: number, b: number) => {
-    const oa = a * INFLUENCES, ob = b * INFLUENCES;
-    let s = 0;
-    for (let i = 0; i < INFLUENCES && B[oa + i] >= 0; i++) {
-      let wb = 0;
-      for (let j = 0; j < INFLUENCES && B[ob + j] >= 0; j++) if (B[ob + j] === B[oa + i]) wb = X[ob + j];
-      s += Math.abs(X[oa + i] - wb);
-    }
-    for (let j = 0; j < INFLUENCES && B[ob + j] >= 0; j++) {
-      let onA = false;
-      for (let i = 0; i < INFLUENCES && B[oa + i] >= 0; i++) if (B[oa + i] === B[ob + j]) onA = true;
-      if (!onA) s += X[ob + j];
-    }
-    return Number.isFinite(s) ? Math.min(1, s / 2) : 1;
-  };
-  const out = new Uint8Array(n);
-  for (let v = 0; v < n; v++) {
-    if (v % (CHUNK / 4) === 0) yield { phase: "seams", done: v, total: n, frac: 0.5 + v / n / 2 };
-    let m = 0;
-    for (let e = topo.adjStart[v]; e < topo.adjStart[v + 1]; e++) m = Math.max(m, dist(v, topo.adj[e]));
-    for (let e = topo.seamStart[v]; e < topo.seamStart[v + 1]; e++) m = Math.max(m, dist(v, topo.seam[e]));
-    out[v] = Math.round(m * 255);
-  }
-  return out;
-}
 
 // ---------- the shader patch ----------
 
@@ -217,9 +158,32 @@ export class WeightVisualizer {
   private shown = false;
   private disposed = false;
   private tol: Partial<Tolerances>;
+  private seamRunner: SeamRunner | null;
+  /** Bumped whenever the weights or meshes change: an answer computed for an older generation is dropped. */
+  private generation = 0;
+  private seamAbort: AbortController | null = null;
+  /** Why the last background seam computation failed (it was then done on this thread), for tests and diagnostics. */
+  lastSeamError: string | null = null;
+  private onProgress: ((percent: number | null) => void) | null;
+  private userCancelled = false;
 
-  constructor(meshes: { mesh: SkinnedMesh; key: MeshKey }[], options: { tolerances?: Partial<Tolerances> } = {}) {
+  /**
+   * Stop computing the current mode's data (seams on a large mesh take seconds). The
+   * options go back to what they were before the change that started it. Read-only: nothing to undo.
+   */
+  cancelPrepare() {
+    this.userCancelled = true;
+    this.seamAbort?.abort();
+  }
+
+  /**
+   * `seamRunner`: computes seam strength in the background worker (the session passes its
+   * WeightJobRunner). Without it, seams are computed here in 8 ms slices.
+   */
+  constructor(meshes: { mesh: SkinnedMesh; key: MeshKey }[], options: { tolerances?: Partial<Tolerances>; seamRunner?: SeamRunner; onProgress?: (percent: number | null) => void } = {}) {
     this.tol = options.tolerances ?? {};
+    this.seamRunner = options.seamRunner ?? null;
+    this.onProgress = options.onProgress ?? null;
     this.setMeshesNow(meshes);
   }
 
@@ -299,8 +263,14 @@ export class WeightVisualizer {
   /** Change mode / bone / range / overlay / seam threshold. Computes per-vertex data the first time a mode needs it. */
   async setOptions(o: Partial<VizOptions>) {
     if (this.disposed) throw new Error("visualizer disposed");
+    const prev = this.opts;
     this.opts = { ...this.opts, ...o, range: o.range ? [Math.min(o.range[0], o.range[1]), Math.max(o.range[0], o.range[1])] : this.opts.range };
+    this.userCancelled = false;
     await this.prepare();
+    if (this.userCancelled) {
+      this.userCancelled = false;
+      this.opts = prev; // cancelled: back to the view that was showing
+    }
     this.pushUniforms();
   }
 
@@ -334,7 +304,7 @@ export class WeightVisualizer {
     const needSeams = this.opts.mode === "seams";
     for (const e of this.entries) {
       if (needFlags && !e.flagsReady) {
-        const rep = await drive(validateMeshesSteps([{ mesh: e.mesh, key: e.key }], { tolerances: this.tol, maxIssues: 0 }), { isCancelled: () => this.disposed });
+        const rep = await drive(validateMeshesSteps([{ mesh: e.mesh, key: e.key }], { tolerances: this.tol, maxIssues: 0 }), { isCancelled: () => this.disposed || this.userCancelled });
         if (this.disposed) return;
         const f = rep.vertexFlags[e.key.path];
         for (let v = 0; v < f.length; v++) e.data[v * 4] = f[v];
@@ -342,11 +312,10 @@ export class WeightVisualizer {
         e.texture.needsUpdate = true;
       }
       if (needSeams && !e.seamsReady) {
-        const { positions, index } = geometryArrays(e.mesh.geometry);
-        const topo = await drive(topologySteps(positions, index), { isCancelled: () => this.disposed });
-        const skin = extractSkin(e.mesh, e.key);
-        const s = await drive(seamStrengthSteps(skin, topo), { isCancelled: () => this.disposed });
-        if (this.disposed) return;
+        const gen = this.generation;
+        const s = await this.computeSeams(e);
+        if (this.disposed || gen !== this.generation || !this.entries.includes(e)) return; // weights or meshes changed meanwhile
+        if (s.length * 4 > e.data.length) throw new Error("seam data has the wrong length");
         for (let v = 0; v < s.length; v++) e.data[v * 4 + 1] = s[v];
         e.seamsReady = true;
         e.texture.needsUpdate = true;
@@ -354,11 +323,34 @@ export class WeightVisualizer {
     }
   }
 
+  /** Seam strength of one mesh: in the worker when a runner was given, else here in slices. */
+  private async computeSeams(e: Entry): Promise<Uint8Array> {
+    if (this.seamRunner) {
+      this.seamAbort?.abort();
+      const ac = (this.seamAbort = new AbortController());
+      const out = await this.seamRunner.runSeams([{ mesh: e.mesh, key: e.key }], { signal: ac.signal, onProgress: (p) => this.onProgress?.(p.percent) });
+      this.onProgress?.(null);
+      if (this.seamAbort === ac) this.seamAbort = null;
+      if (out.status === "cancelled") throw new Cancelled();
+      if (out.status === "done") return out.seams[0];
+      // The worker failed (crashed, unavailable): same computation here, in slices.
+      this.lastSeamError = out.message;
+    }
+    const { positions, index } = geometryArrays(e.mesh.geometry);
+    const stop = () => this.disposed || this.userCancelled;
+    const topo = await drive(topologySteps(positions, index), { isCancelled: stop, onTick: (t) => this.onProgress?.(t.frac * 50) });
+    const out = await drive(seamStrengthSteps(extractSkin(e.mesh, e.key), topo), { isCancelled: stop, onTick: (t) => this.onProgress?.(50 + t.frac * 50) });
+    this.onProgress?.(null);
+    return out;
+  }
+
   /**
    * The weights changed (a repair, undo or paint): per-vertex data is
    * recomputed the next time a mode needs it (the GPU part follows by itself).
    */
   async invalidate() {
+    this.generation++;
+    this.seamAbort?.abort();
     for (const e of this.entries) e.flagsReady = e.seamsReady = false;
     for (const e of this.entries) e.data.fill(0);
     // Hidden: recomputed when shown again (show() prepares), not after every repair.
@@ -367,6 +359,9 @@ export class WeightVisualizer {
   }
 
   private releaseAll() {
+    this.generation++;
+    this.seamAbort?.abort();
+    this.seamAbort = null;
     for (const e of this.entries) {
       e.mesh.material = e.original;
       e.material.dispose();

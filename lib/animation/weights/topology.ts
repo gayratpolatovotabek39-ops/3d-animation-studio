@@ -148,20 +148,25 @@ export function* topologySteps(P: ArrayLike<number>, index: ArrayLike<number> | 
   // within eps of v is in v's cell or in the neighbour cell on a side v is within eps of — so only
   // those cells are searched (about 3.4 on average instead of 27).
   const size = 4 * eps;
-  const cells = new Map<number, number[]>();
+  // Cells live in an open hash of typed arrays (bucket heads + a next-vertex chain): no per-vertex
+  // allocation. A bucket may hold other cells' vertices too (a collision only adds distance checks).
   const cellKey = (cx: number, cy: number, cz: number) => Math.imul(cx | 0, 73856093) ^ Math.imul(cy | 0, 19349663) ^ Math.imul(cz | 0, 83492791);
+  let buckets = 16;
+  while (buckets < n * 2) buckets *= 2;
+  const mask = buckets - 1;
+  const head = new Int32Array(buckets).fill(-1);
+  const next = new Int32Array(Math.max(n, 1)).fill(-1);
   const FINE = CHUNK / 4;
-  for (let v = 0; v < n; v++) {
-    if (v % FINE === 0) yield tick("topology: grid", 2, 7, v, n);
+  for (let v = n - 1; v >= 0; v--) {
+    if (v % FINE === 0) yield tick("topology: grid", 2, 7, n - v, n);
     if (!Number.isFinite(X(v) + Y(v) + Z(v))) continue;
-    const k = cellKey(Math.floor(X(v) / size), Math.floor(Y(v) / size), Math.floor(Z(v) / size));
-    const list = cells.get(k);
-    if (list) list.push(v);
-    else cells.set(k, [v]);
+    const b = cellKey(Math.floor(X(v) / size), Math.floor(Y(v) / size), Math.floor(Z(v) / size)) & mask;
+    next[v] = head[b];
+    head[b] = v;
   }
   const tw: number[] = [];
   const eps2 = eps * eps;
-  const keys: number[] = [];
+  const seen = new Int32Array(8);
   const nearSide = (p: number) => {
     const c = Math.floor(p / size);
     const f = p - c * size;
@@ -173,16 +178,16 @@ export function* topologySteps(P: ArrayLike<number>, index: ArrayLike<number> | 
     if (!Number.isFinite(x + y + z)) continue;
     const cx = Math.floor(x / size), cy = Math.floor(y / size), cz = Math.floor(z / size);
     const nx = nearSide(x), ny = nearSide(y), nz = nearSide(z);
-    keys.length = 0;
-    for (const dx of nx ? [0, nx] : [0])
-      for (const dy of ny ? [0, ny] : [0])
-        for (const dz of nz ? [0, nz] : [0]) {
-          const key = cellKey(cx + dx, cy + dy, cz + dz);
-          if (keys.includes(key)) continue; // two cells hashing alike: visit once
-          keys.push(key);
-          const list = cells.get(key);
-          if (!list) continue;
-          for (const u of list) {
+    let ns = 0;
+    for (let ix = 0; ix < (nx ? 2 : 1); ix++)
+      for (let iy = 0; iy < (ny ? 2 : 1); iy++)
+        for (let iz = 0; iz < (nz ? 2 : 1); iz++) {
+          const b = cellKey(cx + ix * nx, cy + iy * ny, cz + iz * nz) & mask;
+          let dup = false;
+          for (let k = 0; k < ns; k++) if (seen[k] === b) dup = true;
+          if (dup) continue; // two cells in one bucket: visit once
+          seen[ns++] = b;
+          for (let u = head[b]; u >= 0; u = next[u]) {
             if (u === v) continue;
             const ddx = X(u) - x, ddy = Y(u) - y, ddz = Z(u) - z;
             if (ddx * ddx + ddy * ddy + ddz * ddz <= eps2) tw.push(v, u);

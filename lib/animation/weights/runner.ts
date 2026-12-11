@@ -23,7 +23,7 @@ import { type RepairResult, extractSkin, isValidVertex } from "./repair";
 import { type AnyTyped, markDifferences, readWeightsAt } from "./numeric";
 import { geometryArrays } from "./topology";
 import { CHUNK, Cancelled, type Steps, drain, drive, tick } from "./progress";
-import { type FromWorker, type JobMesh, type JobMeshResult, type JobOp, type JobProgress, type PortLike, type ToWorker, attachWeightWorker, needsPositions } from "./jobs";
+import { type FromWorker, type JobMesh, type JobMeshResult, type JobOp, type JobProgress, type PortLike, type SeamJobMesh, type ToWorker, attachWeightWorker, needsPositions } from "./jobs";
 import type { HistoryStep, WeightHistory } from "./history";
 
 /** What the runner needs of a Worker. */
@@ -140,6 +140,8 @@ export function* checkJobResultSteps(sent: SentMesh, r: JobMeshResult, tolerance
 
 interface Pending {
   resolve: (o: JobOutcome) => void;
+  /** Seam jobs: the answer (checked here: one array of the right length per mesh). */
+  seams?: (s: Uint8Array[]) => void;
   onProgress?: (p: JobProgress) => void;
   cancelTimer?: ReturnType<typeof setTimeout>;
   jobTimer?: ReturnType<typeof setTimeout>;
@@ -222,7 +224,11 @@ export class WeightJobRunner {
       if (!p.cancelling) p.onProgress?.(m);
     } else if (m.type === "cancelled") this.finish(m.jobId, { status: "cancelled" });
     else if (m.type === "error") this.finish(m.jobId, { status: "error", message: String(m.message) });
-    else if (m.type === "done") {
+    else if (m.type === "seamsDone") {
+      if (p.cancelling) this.finish(m.jobId, { status: "cancelled" });
+      else if (p.seams) p.seams(m.seams);
+      else this.finish(m.jobId, { status: "error", message: "unexpected seam answer" });
+    } else if (m.type === "done") {
       if (p.cancelling) this.finish(m.jobId, { status: "cancelled" }); // finished as the cancel arrived: still cancelled
       else (p as Pending & { done?: (r: JobMeshResult[]) => void }).done?.(m.results);
     }
@@ -230,6 +236,69 @@ export class WeightJobRunner {
 
   dispose() {
     this.failAll("runner disposed");
+  }
+
+  /** Seam strength per vertex of each mesh, computed in the worker (read-only, not locked). */
+  runSeams(items: { mesh: SkinnedMesh; key: MeshKey }[], o: { signal?: AbortSignal; onProgress?: (p: JobProgress) => void } = {}): Promise<SeamOutcome> {
+    if (o.signal?.aborted) return Promise.resolve({ status: "cancelled" });
+    let meshes: SeamJobMesh[];
+    try {
+      meshes = items.map(({ mesh, key }) => {
+        const { positions, index } = geometryArrays(mesh.geometry);
+        return { skin: extractSkin(mesh, key), positions, index };
+      });
+    } catch (e) {
+      return Promise.resolve({ status: "error", message: e instanceof Error ? e.message : String(e) });
+    }
+    const lengths = meshes.map((m) => m.skin.weight.length / INFLUENCES);
+    const transfer = new Set<ArrayBuffer>();
+    for (const m of meshes) for (const a of [m.skin.index, m.skin.weight, m.positions, m.index]) if (a) transfer.add(a.buffer as ArrayBuffer);
+    for (const { mesh } of items)
+      for (const name of ["skinIndex", "skinWeight", "position"]) {
+        const at = mesh.geometry.getAttribute(name) as { array?: ArrayBufferView; data?: { array: ArrayBufferView } } | undefined;
+        const live = at?.data?.array ?? at?.array;
+        if (live && transfer.has(live.buffer as ArrayBuffer)) return Promise.resolve({ status: "error", message: "internal: tried to transfer a live attribute buffer" });
+      }
+    const jobId = this.nextJob++;
+    return new Promise<SeamOutcome>((resolve) => {
+      const p: Pending = {
+        resolve: (out) => {
+          o.signal?.removeEventListener("abort", onAbort);
+          resolve(out.status === "done" ? { status: "error", message: "unexpected repair answer" } : out);
+        },
+        onProgress: o.onProgress,
+        cancelling: false,
+      };
+      p.seams = (seams) => {
+        if (!Array.isArray(seams) || seams.length !== items.length || seams.some((a, i) => !(a instanceof Uint8Array) || a.length !== lengths[i]))
+          return this.finish(jobId, { status: "error", message: "worker answered with malformed seam data" });
+        this.pending.delete(jobId);
+        clearTimeout(p.cancelTimer);
+        clearTimeout(p.jobTimer);
+        o.signal?.removeEventListener("abort", onAbort);
+        resolve({ status: "done", seams });
+      };
+      const onAbort = () => {
+        if (!this.pending.has(jobId) || p.cancelling) return;
+        p.cancelling = true;
+        try {
+          this.worker?.postMessage({ type: "cancel", jobId } satisfies ToWorker);
+        } catch {
+          /* the timeout below handles it */
+        }
+        p.cancelTimer = setTimeout(() => {
+          this.finish(jobId, { status: "cancelled" });
+          this.failAll("worker terminated after a cancel timeout");
+        }, this.cancelTimeoutMs);
+      };
+      this.pending.set(jobId, p);
+      o.signal?.addEventListener("abort", onAbort);
+      try {
+        this.ensureWorker().postMessage({ type: "seams", jobId, meshes } satisfies ToWorker, [...transfer]);
+      } catch (e) {
+        this.finish(jobId, { status: "error", message: `could not send the job: ${e instanceof Error ? e.message : String(e)}` });
+      }
+    });
   }
 
   /**
@@ -343,6 +412,12 @@ export class WeightJobRunner {
       }
     });
   }
+}
+
+export type SeamOutcome = { status: "done"; seams: Uint8Array[] } | { status: "cancelled" } | { status: "error"; message: string };
+
+export interface SeamRunner {
+  runSeams(items: { mesh: SkinnedMesh; key: MeshKey }[], o?: { signal?: AbortSignal; onProgress?: (p: JobProgress) => void }): Promise<SeamOutcome>;
 }
 
 /**

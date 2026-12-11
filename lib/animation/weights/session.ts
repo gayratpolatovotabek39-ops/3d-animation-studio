@@ -96,7 +96,7 @@ export interface SessionState {
   undoLabel: string | null;
   redoLabel: string | null;
   /** preparing: the visualizer is computing per-vertex data (seams, problems) — can take seconds on large meshes. */
-  viz: VizOptions & { shown: boolean; preparing: boolean };
+  viz: VizOptions & { shown: boolean; preparing: boolean; /** 0–100 while preparing, when known. */ progress: number | null };
 }
 
 export class WeightRepairSession {
@@ -137,7 +137,16 @@ export class WeightRepairSession {
         this.selected.add(it.mesh);
       }
     }
-    this.visualizer = new WeightVisualizer(this.items);
+    this.visualizer = new WeightVisualizer(this.items, {
+      seamRunner: runner,
+      onProgress: (p) => {
+        const now = performance.now();
+        if (p !== null && p < 100 && now - this.vizProgressAt < 80) return;
+        this.vizProgressAt = now;
+        this.vizProgress = p === null ? null : Math.round(p);
+        this.update({});
+      },
+    });
     this.state = this.snapshot({ report: null, validating: false, job: null, last: null, error: null });
   }
 
@@ -202,7 +211,7 @@ export class WeightRepairSession {
       canRedo: this.history.canRedo(),
       undoLabel: info.undo.at(-1)?.label ?? null,
       redoLabel: info.redo[0]?.label ?? null,
-      viz: { ...this.visualizer.options, shown: this.visualizer.isShown, preparing: this.vizPreparing > 0 },
+      viz: { ...this.visualizer.options, shown: this.visualizer.isShown, preparing: this.vizPreparing > 0, progress: this.vizProgress },
     };
   }
 
@@ -259,15 +268,25 @@ export class WeightRepairSession {
 
   /** Visualizer work that may take a while: shown as "preparing" while it runs. */
   private vizPreparing = 0;
+  private vizProgress: number | null = null;
+  private vizProgressAt = 0;
   private async vizTask(f: () => Promise<void>) {
     this.vizPreparing++;
     this.update({});
     try {
       await f();
+    } catch (e) {
+      // Read-only work: a failure leaves the weights untouched; say what happened.
+      if (!this.disposed) this.update({ error: `View failed: ${e instanceof Error ? e.message : String(e)}` });
     } finally {
       this.vizPreparing--;
-      this.update({});
+      if (!this.vizPreparing) this.vizProgress = null;
+      if (!this.disposed) this.update({});
     }
+  }
+  /** Stop preparing the view (e.g. seams on a large mesh); the previous view stays. */
+  cancelViz() {
+    this.visualizer.cancelPrepare();
   }
 
   // ---------- repairs ----------

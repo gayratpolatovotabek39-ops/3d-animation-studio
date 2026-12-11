@@ -43,7 +43,7 @@ export function stressMesh(o: StressMeshOptions) {
         const t = c / (cols - 1);
         pos[v * 3] = h === 0 ? -1 + t : t;
         pos[v * 3 + 1] = (r / (rows - 1)) * 2;
-        pos[v * 3 + 2] = 0.1 * Math.sin(r * 0.05) * Math.cos(c * 0.07);
+        pos[v * 3 + 2] = 0.1 * Math.sin(r * 0.05) * Math.cos(Math.abs(pos[v * 3]) * 70); // a function of |x|: truly mirror-symmetric
       }
   const tris = new Uint32Array((cols - 1) * (rows - 1) * 6 * 2);
   let t = 0;

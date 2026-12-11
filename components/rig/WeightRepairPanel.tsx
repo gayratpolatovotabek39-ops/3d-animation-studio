@@ -295,9 +295,20 @@ export function WeightRepairPanel({
         {st.viz.shown ? <EyeOff size={12} /> : <Eye size={12} />} {st.viz.shown ? "Asl materialga qaytish" : "Og'irliklarni ko'rsatish"}
       </button>
       {st.viz.preparing && (
-        <p className="flex items-center gap-1.5 text-ed-muted">
-          <Loader2 size={11} className="animate-spin" /> Ko&apos;rinish hisoblanmoqda…
-        </p>
+        <div className="rounded bg-ed-field p-1.5">
+          <p className="flex items-center gap-1.5 text-ed-muted">
+            <Loader2 size={11} className="animate-spin" /> <span className="flex-1">Ko&apos;rinish hisoblanmoqda…</span>
+            {st.viz.progress !== null && <span>{st.viz.progress}%</span>}
+          </p>
+          {st.viz.progress !== null && (
+            <div className="my-1 h-1.5 overflow-hidden rounded bg-ed-bg">
+              <div className="h-full bg-ed-accent transition-[width]" style={{ width: `${st.viz.progress}%` }} />
+            </div>
+          )}
+          <button type="button" className={`${btn} mt-1 w-full`} onClick={() => session.cancelViz()}>
+            <Square size={11} /> Bekor qilish
+          </button>
+        </div>
       )}
       {st.viz.shown && (
         <>

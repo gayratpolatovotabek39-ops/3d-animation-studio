@@ -206,37 +206,55 @@ export function* mirrorSkinSteps(data: SkinData, positions: Float64Array, boneNa
   const failed = new Map<number, Unrepaired>();
   const fail = (v: number, reason: string) => failed.set(v, { vertex: v, step: "mirror", reason });
 
-  // Source-side (and on-plane) vertices in a grid of cell size tol.
+  // Source-side (and on-plane) vertices in a grid of cell size tol: an open hash of typed arrays
+  // (bucket heads + next-vertex chains), no string keys or per-cell arrays (large meshes: no GC churn).
+  // A bucket may also hold other cells' vertices; the distance check filters them.
   const cell = (x: number) => Math.floor(x / mtol!);
-  const grid = new Map<string, number[]>();
+  const cellKey = (cx: number, cy: number, cz: number) => Math.imul(cx | 0, 73856093) ^ Math.imul(cy | 0, 19349663) ^ Math.imul(cz | 0, 83492791);
+  let buckets = 16;
+  while (buckets < n * 2) buckets *= 2;
+  const mask = buckets - 1;
+  const head = new Int32Array(buckets).fill(-1);
+  const next = new Int32Array(Math.max(n, 1)).fill(-1);
   const side = (v: number) => {
     const d = (positions[v * 3 + ax] - c) * sign;
     return d > mtol! ? 1 : d < -mtol! ? -1 : 0;
   };
-  for (let v = 0; v < n; v++) {
-    if (v % CHUNK === 0) yield tick("mirror: index", 0, 3, v, n);
+  for (let v = n - 1; v >= 0; v--) {
+    if (v % CHUNK === 0) yield tick("mirror: index", 0, 3, n - v, n);
     if (side(v) < 0) continue;
-    const k = `${cell(positions[v * 3])},${cell(positions[v * 3 + 1])},${cell(positions[v * 3 + 2])}`;
-    const list = grid.get(k);
-    if (list) list.push(v);
-    else grid.set(k, [v]);
+    const b = cellKey(cell(positions[v * 3]), cell(positions[v * 3 + 1]), cell(positions[v * 3 + 2])) & mask;
+    next[v] = head[b];
+    head[b] = v;
   }
   const nameOf = (b: number) => boneNames[b] ?? `#${b}`;
+  const found: number[] = [];
+  const visited = new Int32Array(27);
+  const m = [0, 0, 0];
 
   for (let v = 0; v < n; v++) {
-    if (v % (CHUNK / 16) === 0) yield tick("mirror", 1, 3, v, n); // up to 27 grid lookups per vertex: small slices
+    if (v % (CHUNK / 4) === 0) yield tick("mirror", 1, 3, v, n);
     if (!selected[v] || side(v) >= 0) continue; // only target-side vertices change
-    const m = [positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]];
+    m[0] = positions[v * 3];
+    m[1] = positions[v * 3 + 1];
+    m[2] = positions[v * 3 + 2];
     m[ax] = 2 * c - m[ax];
-    const [cx, cy, cz] = m.map(cell);
-    const found: number[] = [];
+    const cx = cell(m[0]), cy = cell(m[1]), cz = cell(m[2]);
+    found.length = 0;
+    let nv = 0;
     for (let dx = -1; dx <= 1; dx++)
       for (let dy = -1; dy <= 1; dy++)
-        for (let dz = -1; dz <= 1; dz++)
-          for (const u of grid.get(`${cx + dx},${cy + dy},${cz + dz}`) ?? []) {
+        for (let dz = -1; dz <= 1; dz++) {
+          const b = cellKey(cx + dx, cy + dy, cz + dz) & mask;
+          let dup = false;
+          for (let k = 0; k < nv; k++) if (visited[k] === b) dup = true;
+          if (dup) continue; // two cells in one bucket: walk it once
+          visited[nv++] = b;
+          for (let u = head[b]; u >= 0; u = next[u]) {
             const ex = positions[u * 3] - m[0], ey = positions[u * 3 + 1] - m[1], ez = positions[u * 3 + 2] - m[2];
             if (ex * ex + ey * ey + ez * ez <= tol2) found.push(u);
           }
+        }
     found.sort((a, b) => a - b);
     if (!found.length) {
       fail(v, `no vertex at its mirror point (within ${mtol})`);

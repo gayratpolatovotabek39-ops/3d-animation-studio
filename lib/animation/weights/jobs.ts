@@ -16,6 +16,7 @@ import { type SmoothOptions, smoothSkinSteps } from "./smooth";
 import { type BoneMap, type MirrorOptions, mirrorSkinSteps } from "./mirror";
 import { type Topology, topologySteps } from "./topology";
 import { Cancelled, type Steps, type Tick, drive } from "./progress";
+import { seamStrengthSteps } from "./seams";
 
 export type JobOp =
   | { kind: "repair"; steps: RepairStep[]; options?: Omit<RepairOptions, "vertices"> }
@@ -78,11 +79,22 @@ export function unrepairedSummary(list: Unrepaired[]) {
   return { unrepaired: list.slice(0, UNREPAIRED_SENT), unrepairedCount: list.length, unrepairedReasons: [...reasons] };
 }
 
-export type ToWorker = { type: "run"; jobId: number; label: string; op: JobOp; meshes: JobMesh[] } | { type: "cancel"; jobId: number };
+/** A read-only analysis job: seam strength per vertex (the visualizer's "seams" mode). */
+export interface SeamJobMesh {
+  skin: SkinData;
+  positions: Float64Array;
+  index: Uint32Array | null;
+}
+
+export type ToWorker =
+  | { type: "run"; jobId: number; label: string; op: JobOp; meshes: JobMesh[] }
+  | { type: "seams"; jobId: number; meshes: SeamJobMesh[] }
+  | { type: "cancel"; jobId: number };
 
 export type FromWorker =
   | ({ type: "progress" } & JobProgress)
   | { type: "done"; jobId: number; results: JobMeshResult[] }
+  | { type: "seamsDone"; jobId: number; seams: Uint8Array[] }
   | { type: "cancelled"; jobId: number }
   | { type: "error"; jobId: number; message: string };
 
@@ -185,6 +197,44 @@ export function attachWeightWorker(port: PortLike, options: { progressMs?: numbe
     }
   }
 
+  async function seams(msg: Extract<ToWorker, { type: "seams" }>) {
+    const { jobId, meshes } = msg;
+    running.add(jobId);
+    const weights = meshes.map((m) => m.skin.weight.length / 4);
+    const total = weights.reduce((a, b) => a + b, 0) || 1;
+    let before = 0;
+    let lastPost = 0;
+    const out: Uint8Array[] = [];
+    try {
+      for (let i = 0; i < meshes.length; i++) {
+        const m = meshes[i];
+        const steps = function* (): Steps<Uint8Array> {
+          return yield* seamStrengthSteps(m.skin, yield* topologySteps(m.positions, m.index));
+        };
+        out.push(
+          await drive(steps(), {
+            onTick: (t) => {
+              const now = performance.now();
+              if (now - lastPost < progressMs) return;
+              lastPost = now;
+              post({ type: "progress", jobId, operation: "seams", phase: t.phase, mesh: m.skin.key.path, meshIndex: i, meshCount: meshes.length, verticesDone: t.done, verticesTotal: t.total, percent: Math.min(100, (100 * (before + t.frac * weights[i])) / total) });
+            },
+            isCancelled: () => disposed || cancelled.has(jobId),
+            sliceMs: options.sliceMs,
+          }),
+        );
+        before += weights[i];
+      }
+      post({ type: "seamsDone", jobId, seams: out }, out.map((a) => a.buffer as ArrayBuffer));
+    } catch (e) {
+      if (e instanceof Cancelled) post({ type: "cancelled", jobId });
+      else post({ type: "error", jobId, message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      running.delete(jobId);
+      cancelled.delete(jobId);
+    }
+  }
+
   port.onmessage = (e) => {
     const msg = e.data as ToWorker;
     if (!msg || typeof msg !== "object") return;
@@ -192,6 +242,7 @@ export function attachWeightWorker(port: PortLike, options: { progressMs?: numbe
       if (running.has(msg.jobId)) cancelled.add(msg.jobId);
       else post({ type: "cancelled", jobId: msg.jobId });
     } else if (msg.type === "run") void run(msg);
+    else if (msg.type === "seams") void seams(msg);
   };
 
   return () => {

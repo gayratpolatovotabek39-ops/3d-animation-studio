@@ -412,3 +412,58 @@ Found and fixed in the browser tests:
 every operation, cancel while the result is recorded, outside change / undo while recording, worker
 crash mid-job, garbage messages + timeout, save during / right after a job, missing / corrupt / stale
 saved data, switching models mid-job, several meshes + shared geometry, helper semantics, unaligned arrays.
+
+## Stage 11 — final integration and release preparation
+
+**Seams in the worker.** `seams.ts` holds `seamStrengthSteps` (pure, no three.js; re-exported from
+`visualize.ts`). The worker serves a read-only `"seams"` job (`ToWorker` / `"seamsDone"`):
+topology + seam strength for each mesh, sliced, cancellable. `WeightJobRunner.runSeams()` sends copies
+(never live buffers), checks the answer (one `Uint8Array` of the vertex count per mesh) and locks
+nothing. The session hands its runner to the visualizer (`seamRunner`); without one, or if the worker
+fails, the visualizer computes on the main thread in slices as before (`lastSeamError` says why).
+A generation counter drops an answer computed for weights or meshes that changed meanwhile
+(`invalidate()`, `setMeshes()`, `dispose()` also abort the running job).
+`cancelPrepare()` / `session.cancelViz()` stop the computation and put the previous view back; the
+panel shows progress (%) and a cancel button while a view is prepared, and view failures as an error.
+
+**Faster algorithms, same results.**
+- `topology.ts` twins: an open hash of typed arrays (bucket heads + next chains) instead of a
+  `Map<number, number[]>` and per-vertex arrays; the twin lists are sorted afterwards, so they are
+  identical.
+- `seams.ts`: each undirected pair (edge or seam twin) is measured once as `dist(low, high)` and both
+  ends take the maximum: half the work, and both ends of a pair always get the identical value.
+- `mirror.ts`: the source grid is the same kind of typed-array hash instead of a `Map` with string keys
+  (one string and one array per vertex, 27 string lookups per target vertex). The 27 cells searched and
+  the candidates found are the same; results unchanged (all tests, same changed / unrepaired counts).
+
+| Node, one thread (`drain`) | before | after |
+|---|---|---|
+| seams 1 M (topology + strength) | 4.4 s | 2.1 s |
+| seams 2 M | 9.7 s | 5.3 s |
+| mirror 2 M (symmetric mesh) | 21.6 s | 5.9 s |
+
+**Stress mesh.** `stress/mesh.ts` was not mirror-symmetric (its z offset used the column index, which
+differs between the halves), so Mirror failed on ~99 % of target vertices and the stress run timed the
+failure path. z is now a function of |x|; Mirror changes the defective side and reports only vertices
+whose source is invalid.
+
+**Imported skins with bad bone indices** (`lib/models/skinSafety.ts`). three.js's
+`SkinnedMesh.applyBoneTransform` reads `skeleton.bones[i].matrixWorld` unchecked; every CPU skinning
+path uses it (Box3 on import, bounding sphere / frustum culling, raycasting), so one index past the
+skeleton made the import throw. `installSafeSkinning()` (called by the model loader) replaces it with
+the same computation that skips influences whose bone or inverse is missing or whose weight is not
+finite — identical for valid skins (tested against the formula). The skin data is not changed: the
+loader warns (`findInvalidBoneIndices`) and Remove Invalid in Weight Repair fixes them.
+
+**Bones without names.** GLTFLoader and FBXLoader name them `""` (often several). Everything keyed by
+bone name collided (Rig Studio lists and selection, painting, bone moves, mirror pairs, the bone picker).
+`nameUnnamedBones()` (in `parseBuffer`) names them `Bone_0`, `Bone_1`… in scene order, never taking an
+existing name (stable per file, so saved data keyed by name keeps matching), keeps
+`userData.originalName`, and renames this file's GLTF tracks that addressed them by uuid.
+
+**Compatibility run** (`lib/models/compat.stress.ts`, `MODELS_DIR=… npm run stress -- compat`): every
+GLB / glTF / FBX imported as the app does, sized, and on skinned models a full session (six repairs,
+undo / redo all, six views, save + reload byte-identical, animation after repair, Restore Original
+byte-identical, materials / textures / geometry / clips unchanged). Uncompressed GLBs also as variants
+made from their own bytes (all joints unnamed; weighted influences past the skeleton); static
+characters also auto-rigged. Node has no image decoder, so embedded images are dropped for that run.
