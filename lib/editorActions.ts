@@ -2,6 +2,7 @@ import { createLightProps, LIGHT_LABELS, LIGHT_PRESETS, rotationAimingAt } from 
 import { createDefaultMaterial } from "@/lib/materials/presets";
 import { isEnvAsset, type EnvAssetType } from "@/lib/assets/environment";
 import type {
+  AnimTrack,
   CameraObject,
   ClipStrip,
   LightKind,
@@ -15,7 +16,7 @@ import type {
 import { withKeyframe } from "@/lib/animation";
 import { detachChildrenOf } from "@/lib/attach/attachActions";
 import { DEFAULT_FOV, lookRotation, newAimKey, pointAhead } from "@/lib/camera";
-import { newStrip } from "@/lib/models/strips";
+import { laneOf, newStrip } from "@/lib/models/strips";
 import { clipDuration } from "@/lib/animation/motions";
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
@@ -230,6 +231,64 @@ export function updateStrip(objectId: string, stripId: string, patch: Partial<Cl
     objectId,
     obj.strips.map((s) => (s.id === stripId ? { ...s, ...patch } : s)),
   );
+}
+
+// ---------- animation lanes (timeline tracks of a model) ----------
+
+/** Lanes holding strips: one more than the highest lane used (at least 1). */
+export function laneCount(obj: ModelObject): number {
+  return Math.max(1, ...obj.strips.map((s) => laneOf(s) + 1));
+}
+
+/** Put a strip on another lane (one above the top lane opens a new lane). */
+export function moveStripToLane(objectId: string, stripId: string, track: number) {
+  const obj = useSceneStore.getState().objects[objectId];
+  if (obj?.type !== "model") return;
+  const t = Math.max(0, Math.min(laneCount(obj), Math.round(track)));
+  useSceneStore.getState().setStrips(
+    objectId,
+    obj.strips.map((s) => (s.id === stripId ? { ...s, track: t } : s)),
+  );
+}
+
+/** Close lanes left empty (after a drag), keeping each lane's settings with its strips. */
+export function compactLanes(objectId: string) {
+  const obj = useSceneStore.getState().objects[objectId];
+  if (obj?.type !== "model") return;
+  const used = [...new Set(obj.strips.map(laneOf))].sort((a, b) => a - b);
+  if (used.every((t, i) => t === i)) return;
+  const next = new Map(used.map((t, i) => [t, i]));
+  const settings = obj.animTracks ?? [];
+  useSceneStore.getState().setStripLanes(
+    objectId,
+    obj.strips.map((s) => ({ ...s, track: next.get(laneOf(s))! })),
+    used.map((t) => settings[t] ?? {}),
+  );
+}
+
+/** Swap two lanes (▲ / ▼): their strips and settings trade places. */
+export function swapLanes(objectId: string, a: number, b: number) {
+  const obj = useSceneStore.getState().objects[objectId];
+  if (obj?.type !== "model" || a < 0 || b < 0 || a === b) return;
+  const swap = (t: number) => (t === a ? b : t === b ? a : t);
+  const settings = [...(obj.animTracks ?? [])];
+  const n = Math.max(settings.length, a + 1, b + 1);
+  const out = Array.from({ length: n }, (_, i) => settings[swap(i)] ?? {});
+  useSceneStore.getState().setStripLanes(
+    objectId,
+    obj.strips.map((s) => ({ ...s, track: swap(laneOf(s)) })),
+    out,
+  );
+}
+
+/** Change one lane's settings (body part, on / off). */
+export function setLane(objectId: string, track: number, patch: Partial<AnimTrack>) {
+  const obj = useSceneStore.getState().objects[objectId];
+  if (obj?.type !== "model") return;
+  const settings = [...(obj.animTracks ?? [])];
+  while (settings.length <= track) settings.push({});
+  settings[track] = { ...settings[track], ...patch };
+  useSceneStore.getState().setStripLanes(objectId, obj.strips, settings);
 }
 
 export function removeStrip(objectId: string, stripId: string) {

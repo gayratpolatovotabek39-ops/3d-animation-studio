@@ -6,6 +6,7 @@ import type {
   Attachment,
   CharacterEffect,
   CameraObject,
+  AnimTrack,
   ClipStrip,
   Keyframe,
   ModelObject,
@@ -73,6 +74,8 @@ interface SceneState {
   setKeyframes: (id: string, keyframes: Keyframe[]) => void;
   /** Model-only: replace the animation strips. */
   setStrips: (id: string, strips: ClipStrip[]) => void;
+  /** Model-only: strips and lane settings together (moving lanes changes both). */
+  setStripLanes: (id: string, strips: ClipStrip[], animTracks: AnimTrack[]) => void;
   setModelShadows: (id: string, flags: ShadowFlags) => void;
   setCloth: (id: string, cloth: ClothSettings | null) => void;
   /** Model-only: finger pose (null = rest). */
@@ -237,6 +240,7 @@ export const useSceneStore = create<SceneState>()((set) => ({
   updateCamera: (id, patch) => set((s) => patchObject(s, id, onlyCamera((obj) => ({ ...obj, ...patch })))),
 
   setStrips: (id, strips) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, strips })))),
+  setStripLanes: (id, strips, animTracks) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, strips, animTracks })))),
 
   setModelShadows: (id, flags) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, ...flags })))),
   setCloth: (id, cloth) => set((s) => patchObject(s, id, onlyModel((obj) => ({ ...obj, cloth })))),

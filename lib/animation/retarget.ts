@@ -317,7 +317,7 @@ function structuralBones(objs: Object3D[]): Keyed | null {
 }
 
 /** Body parts by bone name; by the skeleton's shape when the names don't tell. */
-function humanoidBones(objs: Object3D[]): Keyed {
+export function humanoidBones(objs: Object3D[]): Keyed {
   const named = keyedBones(objs);
   if (named.byKey.has("hips") && named.byKey.size >= 8) return named;
   try {

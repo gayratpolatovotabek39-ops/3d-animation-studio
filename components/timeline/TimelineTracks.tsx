@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useTimelineStore, type TimelineItem } from "@/store/timelineStore";
-import { updateStrip } from "@/lib/editorActions";
+import { compactLanes, laneCount, moveStripToLane, setLane, swapLanes, updateStrip } from "@/lib/editorActions";
+import { laneOf } from "@/lib/models/strips";
 import { clipLabel } from "@/lib/animation/motions";
 import { boneKeyFrames } from "@/lib/animation/boneKeys";
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
-import type { ClipStrip, SceneObject } from "@/types/scene";
+import type { BodyPart, ClipStrip, ModelObject, SceneObject } from "@/types/scene";
 
 interface Range {
   frameStart: number;
@@ -16,6 +17,9 @@ interface Range {
 }
 
 type DragMode = "move" | "start" | "end";
+
+/** Height of a row plus the gap under it (h-5 + gap-1): one lane step when dragging up / down. */
+const ROW_STEP = 24;
 
 /**
  * New strip values after a drag. Trimming the LEFT edge also moves the clip's
@@ -46,6 +50,8 @@ function Bar({
   title,
   onChange,
   onPick,
+  onRows,
+  onEnd,
   selected = false,
   children,
 }: {
@@ -57,23 +63,31 @@ function Bar({
   onChange: (start: number, length: number, edge: DragMode) => void;
   /** Pressed: pick it on the timeline (Shift / Ctrl adds to the picked items). */
   onPick?: (add: boolean) => void;
+  /** Dragged up / down while moving, in whole rows from where the drag began (negative = up). */
+  onRows?: (rows: number) => void;
+  /** The drag ended. */
+  onEnd?: () => void;
   selected?: boolean;
   children: ReactNode;
 }) {
-  const drag = useRef<{ mode: DragMode; x: number; start: number; length: number; width: number } | null>(null);
+  const drag = useRef<{ mode: DragMode; x: number; y: number; start: number; length: number; width: number } | null>(null);
 
   const begin = (e: ReactPointerEvent<HTMLDivElement>, mode: DragMode) => {
     e.stopPropagation();
     onPick?.(e.shiftKey || e.ctrlKey || e.metaKey);
     const track = e.currentTarget.closest("[data-track]") as HTMLElement | null;
-    drag.current = { mode, x: e.clientX, start, length, width: track?.clientWidth ?? 1 };
+    drag.current = { mode, x: e.clientX, y: e.clientY, start, length, width: track?.clientWidth ?? 1 };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const move = (e: ReactPointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     if (!d) return;
     const df = Math.round(((e.clientX - d.x) / d.width) * range.span);
-    if (d.mode === "move") onChange(Math.max(0, d.start + df), d.length, "move");
+    if (d.mode === "move") {
+      // Shift: only up / down, the timing stays.
+      onChange(e.shiftKey && onRows ? d.start : Math.max(0, d.start + df), d.length, "move");
+      onRows?.(Math.round((e.clientY - d.y) / ROW_STEP));
+    }
     else if (d.mode === "start") {
       // Left edge: the end stays put, the start moves.
       const end = d.start + d.length;
@@ -81,7 +95,10 @@ function Bar({
       onChange(s, end - s, "start");
     } else onChange(d.start, Math.max(1, d.length + df), "end");
   };
-  const end = () => (drag.current = null);
+  const end = () => {
+    if (drag.current) onEnd?.();
+    drag.current = null;
+  };
 
   const left = ((start - range.frameStart) / range.span) * 100;
   const width = (length / range.span) * 100;
@@ -131,8 +148,6 @@ export function TimelineTracks({ obj, range }: { obj: SceneObject; range: Range 
   const setFrame = useEditorStore((s) => s.setFrame);
   const setPath = useSceneStore((s) => s.setPath);
   const objects = useSceneStore((s) => s.objects);
-  const motions = useAssetStore((s) => s.motions);
-  const fps = useEditorStore((s) => s.fps);
   const keys = obj.keyframes ?? [];
   const boneFrames = boneKeyFrames(obj);
   const pct = (f: number) => ((f - range.frameStart) / range.span) * 100;
@@ -247,28 +262,143 @@ export function TimelineTracks({ obj, range }: { obj: SceneObject; range: Range 
       )}
 
       {obj.type === "model" && (
-        <Row label="Animation">
-          {!obj.strips.length && (
-            <span className="pl-1 text-[9px] leading-5 text-ed-muted/60">add clips in Properties → Animation</span>
-          )}
-          {obj.strips.map((s) => (
+        <AnimationLanes obj={obj} range={range} selectedStrips={mine ? sel.strips : []} pick={pick} />      )}
+    </div>
+  );
+}
+
+const PARTS: { part: BodyPart; icon: string; label: string }[] = [
+  { part: "full", icon: "🧍", label: "Butun tana" },
+  { part: "upper", icon: "👕", label: "Yuqori tana (bel, qo'llar, bosh)" },
+  { part: "lower", icon: "🦵", label: "Oyoqlar (son, tizza, oyoq)" },
+];
+
+/**
+ * Animation lanes of a model, highest on top (like video tracks): where strips
+ * overlap, the higher lane plays. Drag a strip up / down to change its lane
+ * (Shift keeps its timing); the empty lane on top opens a new one. Each lane
+ * can play the whole body, only the upper body or only the legs, and can be
+ * switched off; ▲ / ▼ move a whole lane.
+ */
+function AnimationLanes({
+  obj,
+  range,
+  selectedStrips,
+  pick,
+}: {
+  obj: ModelObject;
+  range: Range;
+  selectedStrips: string[];
+  pick: (item: TimelineItem, add: boolean) => void;
+}) {
+  const motions = useAssetStore((s) => s.motions);
+  const fps = useEditorStore((s) => s.fps);
+  // While a strip is dragged the lane list stays as it was, so rows don't shift under the pointer.
+  const [frozen, setFrozen] = useState<number | null>(null);
+  const count = frozen ?? laneCount(obj);
+  const fromLane = useRef<number | null>(null);
+  // An empty lane on top while there are strips: drag one there for a new lane.
+  const lanes = Array.from({ length: obj.strips.length ? count + 1 : 1 }, (_, i) => (obj.strips.length ? count - i : 0));
+  const btn = "rounded px-0.5 leading-4 text-ed-muted hover:bg-ed-hover hover:text-ed-text disabled:opacity-30";
+
+  const rowOf = (t: number) => lanes.indexOf(t);
+  const currentLane = (id: string) => {
+    const o = useSceneStore.getState().objects[obj.id];
+    const st = o?.type === "model" ? o.strips.find((x) => x.id === id) : undefined;
+    return st ? laneOf(st) : 0;
+  };
+
+  return (
+    // One layer holds every strip, so a strip stays the same element (and keeps the drag) when it changes lane.
+    <div className="relative flex flex-col gap-1">
+      {lanes.map((t) => {
+        const isNew = obj.strips.length > 0 && t === count && !obj.strips.some((s) => laneOf(s) === t);
+        const set = obj.animTracks?.[t] ?? {};
+        const part = PARTS.find((p) => p.part === (set.part ?? "full"))!;
+        const nextPart = PARTS[(PARTS.indexOf(part) + 1) % PARTS.length];
+        return (
+          <div
+            key={t}
+            className={`group relative h-5 rounded-sm ${isNew ? "border border-dashed border-white/10" : "bg-white/[0.025]"}`}
+          >
+            {isNew ? (
+              <span className="pointer-events-none absolute right-1 top-0 text-[9px] leading-[18px] text-ed-muted/50">
+                ＋ yangi yo&apos;lak — klipni shu yerga sudrang
+              </span>
+            ) : (
+              <div className="absolute right-0.5 top-0 z-20 flex items-center gap-0.5 rounded px-0.5 text-[9px] leading-5 text-ed-muted/60 group-hover:bg-ed-panel/90">
+                <span className="hidden items-center gap-0.5 group-hover:flex">
+                  <button type="button" className={btn} title="Yo'lakni tepaga (ustun qilish)" disabled={t >= count - 1} onClick={() => swapLanes(obj.id, t, t + 1)}>
+                    ▲
+                  </button>
+                  <button type="button" className={btn} title="Yo'lakni pastga" disabled={t === 0} onClick={() => swapLanes(obj.id, t, t - 1)}>
+                    ▼
+                  </button>
+                  <button
+                    type="button"
+                    className={btn}
+                    title={set.muted ? "Yo'lakni yoqish" : "Yo'lakni vaqtincha o'chirish (kliplar qoladi)"}
+                    onClick={() => setLane(obj.id, t, { muted: !set.muted })}
+                  >
+                    {set.muted ? "🚫" : "👁"}
+                  </button>
+                </span>
+                <button
+                  type="button"
+                  className={btn}
+                  title={`Bu yo'lak: ${part.label}. Bosing: ${nextPart.label}`}
+                  onClick={() => setLane(obj.id, t, { part: nextPart.part })}
+                >
+                  {part.icon}
+                </button>
+                <span className="pointer-events-none">Anim {t + 1}</span>
+              </div>
+            )}
+            {t === 0 && !obj.strips.length && (
+              <span className="pl-1 text-[9px] leading-5 text-ed-muted/60">add clips in Properties → Animation</span>
+            )}
+          </div>
+        );
+      })}
+      {obj.strips.map((s) => {
+        const t = laneOf(s);
+        const muted = obj.animTracks?.[t]?.muted;
+        return (
+          <div
+            key={s.id}
+            data-track
+            className={`pointer-events-none absolute inset-x-0 h-5 ${muted ? "opacity-45" : ""}`}
+            style={{ top: rowOf(t) * ROW_STEP }}
+          >
             <Bar
-              key={s.id}
               start={s.startFrame}
               length={s.length}
               range={range}
-              className="bg-[#3d7cc9]/85"
-              title={`${clipLabel(s.clip, motions)}: frames ${s.startFrame}–${s.startFrame + s.length}`}
+              className="pointer-events-auto bg-[#3d7cc9]/85"
+              title={`${clipLabel(s.clip, motions)}: frames ${s.startFrame}–${s.startFrame + s.length} · Anim ${t + 1}. Drag up / down to another lane (Shift: keep the timing)`}
               onChange={(startFrame, length, edge) => updateStrip(obj.id, s.id, stripEdit(s, startFrame, length, edge, fps))}
-              onPick={(add) => pick({ kind: "strip", id: s.id }, add)}
-              selected={mine && sel.strips.includes(s.id)}
+              onPick={(add) => {
+                fromLane.current = t;
+                setFrozen(laneCount(obj));
+                pick({ kind: "strip", id: s.id }, add);
+              }}
+              onRows={(rows) => {
+                const target = Math.min(count, Math.max(0, (fromLane.current ?? t) - rows)); // rows count down, lanes count up
+                if (target !== currentLane(s.id)) moveStripToLane(obj.id, s.id, target);
+              }}
+              onEnd={() => {
+                fromLane.current = null;
+                setFrozen(null);
+                compactLanes(obj.id);
+              }}
+              selected={selectedStrips.includes(s.id)}
             >
               {clipLabel(s.clip, motions)}
               {s.loop ? " ⟳" : ""}
             </Bar>
-          ))}
-        </Row>
-      )}
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import type { ClipStrip } from "@/types/scene";
+import type { AnimTrack, BodyPart, ClipStrip } from "@/types/scene";
 
 /** Frames over which a new strip fades in over the previous one. */
 export const BLEND_FRAMES = 6;
@@ -61,6 +61,65 @@ export function evaluateStrips(
     return [pose(prev, 1 - w), pose(cur, w)];
   }
   return [pose(cur, 1)];
+}
+
+/** Lane of a strip (older projects have none: lane 0). */
+export const laneOf = (s: ClipStrip) => s.track ?? 0;
+
+/** One animation lane at a frame: what it plays, which bones, and how strongly. */
+export interface LanePose {
+  track: number;
+  part: BodyPart;
+  /** 0–1: the lowest playing lane is always 1; higher lanes fade in and out at their strips' edges. */
+  strength: number;
+  poses: StripPose[];
+}
+
+/**
+ * Every playing lane at `frame`, lowest first (like video tracks: higher lanes
+ * cover lower ones where they have strips). The lowest lane holds its edge
+ * poses like a single lane always did; a higher lane only plays inside its
+ * strips and blends over BLEND_FRAMES at their outer edges.
+ */
+export function evaluateLanes(
+  strips: ClipStrip[],
+  tracks: AnimTrack[] | undefined,
+  frame: number,
+  fps: number,
+  durationOf: (clip: string) => number,
+): LanePose[] {
+  const byLane = new Map<number, ClipStrip[]>();
+  for (const s of strips) {
+    const t = laneOf(s);
+    if (tracks?.[t]?.muted) continue;
+    let list = byLane.get(t);
+    if (!list) byLane.set(t, (list = []));
+    list.push(s);
+  }
+  const lanes = [...byLane.keys()].sort((a, b) => a - b);
+  return lanes.flatMap((track, i) => {
+    const list = byLane.get(track)!;
+    const strength = i === 0 ? 1 : coverage(list, frame);
+    if (strength <= 0) return [];
+    return [{ track, part: tracks?.[track]?.part ?? "full", strength, poses: evaluateStrips(list, frame, fps, durationOf) }];
+  });
+}
+
+/** How much a higher lane covers `frame`: 1 inside its strips, easing to 0 over BLEND_FRAMES at their outer edges. */
+function coverage(strips: ClipStrip[], frame: number): number {
+  // Touching / overlapping strips count as one span, so there is no dip between them.
+  const spans = strips.map((s) => [s.startFrame, s.startFrame + s.length]).sort((a, b) => a[0] - b[0]);
+  let a = spans[0][0], b = spans[0][1];
+  for (const [s, e] of spans.slice(1)) {
+    if (s <= b + 1) b = Math.max(b, e);
+    else if (frame > b) [a, b] = [s, e];
+    else break;
+  }
+  if (frame < a || frame > b) return 0;
+  const edge = Math.min(frame - a, b - frame) / BLEND_FRAMES;
+  if (edge >= 1) return 1;
+  const x = Math.max(0, edge);
+  return x * x * (3 - 2 * x);
 }
 
 export function newStrip(clip: string, startFrame: number, length: number, extra: Partial<ClipStrip> = {}): ClipStrip {

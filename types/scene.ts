@@ -493,6 +493,19 @@ export interface ClipStrip {
   inPlace: boolean;
   /** Seconds into the clip where the strip starts (grows when the strip's left edge is trimmed). */
   offset?: number;
+  /** Timeline lane (0 = bottom, absent = 0). Where strips overlap, the higher lane plays. */
+  track?: number;
+}
+
+/** Which bones an animation lane drives: the whole body, or only above / below the waist. */
+export type BodyPart = "full" | "upper" | "lower";
+
+/** Settings of one animation lane of a model (ModelObject.animTracks[track]). */
+export interface AnimTrack {
+  /** Absent = "full". */
+  part?: BodyPart;
+  /** Switched off: its strips don't play (they stay on the timeline). */
+  muted?: boolean;
 }
 
 /** Cloth on a model's parts: sways in the wind and swings when it moves (lib/effects/cloth.ts). */
@@ -515,6 +528,8 @@ export interface ModelObject extends BaseObject {
   castShadow: boolean;
   receiveShadow: boolean;
   strips: ClipStrip[];
+  /** Animation lane settings by lane number (absent = every lane plays the whole body). */
+  animTracks?: AnimTrack[];
   /** Cloth physics for some of its parts (absent = none). */
   cloth?: ClothSettings | null;
   /** Finger pose (fist, spread, thumb); absent = rest. */

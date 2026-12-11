@@ -6,7 +6,8 @@ import { AnimationMixer, Box3, Vector3, type Group, type Mesh, type Object3D, ty
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import { holdClip, inPlaceClip, loadModelAsset, loopInfo, type LoadedModel } from "@/lib/models/modelLoader";
 import { motionClipFor, motionIdOf } from "@/lib/animation/motions";
-import { evaluateStrips, seamPoses } from "@/lib/models/strips";
+import { evaluateLanes, seamPoses, type StripPose } from "@/lib/models/strips";
+import { lowerBodyNodes, regionClip, regionsOf, type Region } from "@/lib/animation/bodyRegions";
 import { driveWheels } from "@/lib/models/vehicleRig";
 import { applyCloth, clothOffsets, driveCloth } from "@/lib/effects/cloth";
 import { useSceneStore } from "@/store/sceneStore";
@@ -99,7 +100,22 @@ function useStripAnimation(
       if (!id) return loaded.clips.get(name);
       return motions[id] ? (motionClipFor(loaded, motions[id]) ?? undefined) : undefined;
     };
-    const poses = rigging || still ? [] : evaluateStrips(obj.strips, frame, fps, (name) => clipOf(name)?.duration ?? 0);
+    const lanes = rigging || still ? [] : evaluateLanes(obj.strips, obj.animTracks, frame, fps, (name) => clipOf(name)?.duration ?? 0);
+    // Higher lanes cover lower ones, per body region: a lane playing only the
+    // upper body leaves the legs to the lanes below it (walk + wave).
+    const lower = lanes.length > 1 ? lowerBodyNodes(loaded.scene) : null;
+    const left: Record<Region | "all", number> = { upper: 1, lower: 1, all: 1 };
+    const poses: (StripPose & { region: Region | null })[] = [];
+    for (let i = lanes.length - 1; i >= 0; i--) {
+      const lane = lanes[i];
+      const regions: (Region | null)[] = lower ? regionsOf(lane.part) : [null];
+      for (const r of regions) {
+        const k = r ?? "all";
+        const share = left[k] * lane.strength;
+        left[k] -= share;
+        if (share > 1e-4) for (const p of lane.poses) poses.push({ ...p, weight: p.weight * share, region: r });
+      }
+    }
     mixer.stopAllAction();
     if (still) for (const [o, f] of filePose) {
       o.position.copy(f.position);
@@ -123,15 +139,17 @@ function useStripAnimation(
       if (!base) continue;
       const inPlace = p.strip.inPlace || onPath(p.strip);
       const clip = inPlace ? inPlaceClip(base) : base;
+      const part = (c: typeof clip) => (p.region && lower ? regionClip(c, p.region, lower) : c);
       const info = loopInfo(base);
       // Short blend across the loop seam when the clip's end doesn't match its start.
       const seam = info.needsSeam ? Math.min(0.15, base.duration * 0.12) : 0;
       for (const q of seamPoses(p, base.duration, seam)) {
-        const action = mixer.clipAction(q.hold ? holdClip(clip) : clip);
+        const action = mixer.clipAction(part(q.hold ? holdClip(clip) : clip));
         action.reset().play();
         action.time = Math.min(q.time, base.duration - 1e-4);
         action.setEffectiveWeight(q.weight);
-        if (!inPlace && q.cycle > 0 && info.rootNode) {
+        // Root travel belongs to the hips (lower body).
+        if (!inPlace && q.cycle > 0 && info.rootNode && p.region !== "upper") {
           const c = carry.get(info.rootNode) ?? new Vector3();
           c.x += info.delta[0] * q.cycle * q.weight;
           c.z += info.delta[2] * q.cycle * q.weight;
