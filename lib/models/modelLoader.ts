@@ -13,6 +13,7 @@ import { applyFingerBones, NO_FINGERS, type FingerRig } from "@/lib/animation/fi
 import { findLookRig, type LookRig } from "@/lib/animation/lookAt";
 import type { ClipInfo, ModelAsset, ModelFormat, ModelSource } from "@/types/scene";
 import { findInvalidBoneIndices, installSafeSkinning, nameUnnamedBones } from "@/lib/models/skinSafety";
+import { nameUnnamedFbxModels } from "@/lib/models/fbxNames";
 
 // A skin that points at bones that do not exist must not crash sizing, culling or picking
 // (the bad influences stay in the data, for Weight Repair to find and fix).
@@ -66,7 +67,19 @@ export async function parseSource(source: ModelSource): Promise<ParsedSource> {
 export async function parseBuffer(buffer: ArrayBuffer, source: Pick<ModelSource, "format" | "name">): Promise<ParsedSource> {
   let out: ParsedSource;
   if (source.format === "fbx") {
-    const group = new FBXLoader().parse(buffer, "");
+    // Unnamed bones: named in the file first, or their animation tracks would drive the whole model.
+    let group: ReturnType<FBXLoader["parse"]> | null = null;
+    try {
+      const named = nameUnnamedFbxModels(buffer);
+      if (named.renamed) {
+        group = new FBXLoader().parse(named.buffer, "");
+        console.warn(`${source.name}: ${named.renamed} FBX models (bones) had no name; named Bone_<id> / Node_<id> so their animation binds to them.`);
+      }
+    } catch (e) {
+      console.warn(`${source.name}: could not name unnamed FBX models (${e instanceof Error ? e.message : String(e)}); loading as is.`);
+      group = null;
+    }
+    group ??= new FBXLoader().parse(buffer, "");
     out = { scene: group, animations: group.animations };
   } else {
     // Meshopt: compressed meshes (the bundled people models use it).

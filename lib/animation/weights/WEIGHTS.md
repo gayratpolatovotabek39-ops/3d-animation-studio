@@ -467,3 +467,22 @@ undo / redo all, six views, save + reload byte-identical, animation after repair
 byte-identical, materials / textures / geometry / clips unchanged). Uncompressed GLBs also as variants
 made from their own bytes (all joints unnamed; weighted influences past the skeleton); static
 characters also auto-rigged. Node has no image decoder, so embedded images are dropped for that run.
+
+## Stage 12 fixes
+
+- **FBX with unnamed bones** (`lib/models/fbxNames.ts`): FBXLoader names a track after its model, so a
+  track of an unnamed bone was `.quaternion` and drove the whole scene (the character spun and flew
+  away; Samba with blanked names: bones up to 152 cm off). `parseBuffer` now names every unnamed FBX
+  Model in the file before FBXLoader reads it: `Bone_<id>` (LimbNode) / `Node_<id>`, from the model's
+  own 64-bit id (stable per file, unique). Binary FBX 7.x (32- and 64-bit record offsets) is rebuilt
+  with every offset recomputed; ASCII FBX is edited as text; a file without unnamed models is passed
+  through untouched (no copy). If the renamed file fails to parse, the original is loaded.
+- **Out-of-range bone indices vs finger / chain bones** (`fingers.ts`, `boneChains.ts`): new bones are
+  appended at `first = bones.length`, so a broken influence at that index silently became a weight on
+  the new bone (Soldier + tail chain: 112 vertices followed the tail). Influences on bones outside the
+  skeleton as it was before are now left out when the skin is rebuilt (viewport model only; Weight
+  Repair works on the base model and still reports and fixes them).
+- The Stage 12 report's "GPU leak per Repair-tab session" was a test error: the test added a new copy
+  of the model to the scene each cycle (clicking the library item). Measured correctly, five Repair-tab
+  sessions leave the main viewport's GPU memory exactly unchanged (geometries 32, textures 14,
+  buffers 101).

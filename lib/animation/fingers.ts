@@ -391,8 +391,10 @@ function skinFingers(
     for (let i = 0; i < pos.count; i++) {
       const inf = new Map<number, number>();
       for (let k = 0; k < 4; k++) {
-        const w = oldW.getComponent(i, k);
-        if (w > 0) inf.set(oldI.getComponent(i, k), (inf.get(oldI.getComponent(i, k)) ?? 0) + w);
+        const w = oldW.getComponent(i, k), b = oldI.getComponent(i, k);
+        // Only bones of the skeleton before the new ones: an index past it (a broken file) would
+        // otherwise land on a new bone. Left out here; Weight Repair (on the base model) fixes it.
+        if (w > 0 && Number.isInteger(b) && b >= 0 && b < first) inf.set(b, (inf.get(b) ?? 0) + w);
       }
       if (!rigid?.[i]) {
         v.fromBufferAttribute(pos, i).applyMatrix4(toModel);
