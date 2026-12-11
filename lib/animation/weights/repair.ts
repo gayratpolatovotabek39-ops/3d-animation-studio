@@ -22,7 +22,7 @@ import { indexLayoutProblem, normalize4, readWeightsAt, unsignedMax, weightLayou
 import { type AttrLike, type View, viewOf } from "./validate";
 import type { Topology } from "./topology";
 
-export type RepairStep = "removeInvalid" | "normalize" | "limit" | "zeroFromNeighbours";
+export type RepairStep = "removeInvalid" | "normalize" | "limit" | "zeroFromNeighbours" | "smooth" | "mirror";
 
 export interface RepairOptions {
   tolerances?: Partial<Tolerances>;
@@ -112,7 +112,7 @@ const validIndex = (b: number, boneCount: number) => Number.isInteger(b) && b >=
  * Fully valid vertex: all weights finite and >= 0, every index a bone of the
  * skeleton, no bone twice among weighted slots, sum within sumEps of 1.
  */
-function isValidVertex(I: Float64Array, W: Float64Array, o: number, boneCount: number, tol: Tolerances): boolean {
+export function isValidVertex(I: Float64Array, W: Float64Array, o: number, boneCount: number, tol: Tolerances): boolean {
   let s = 0;
   for (let k = 0; k < INFLUENCES; k++) {
     const x = W[o + k];
@@ -139,7 +139,7 @@ const FLOAT_NORMALIZED = 1e-6;
 const sum4 = (W: Float64Array, o: number) => W[o] + W[o + 1] + W[o + 2] + W[o + 3];
 
 /** Write bone → weight pairs into slots: strongest first (ties: lower bone), the rest empty on bone 0. */
-function setSlots(I: Float64Array, W: Float64Array, o: number, pairs: [number, number][]) {
+export function setSlots(I: Float64Array, W: Float64Array, o: number, pairs: [number, number][]) {
   pairs.sort((a, b) => b[1] - a[1] || a[0] - b[0]);
   for (let k = 0; k < INFLUENCES; k++) {
     I[o + k] = k < pairs.length ? pairs[k][0] : 0;
@@ -149,7 +149,7 @@ function setSlots(I: Float64Array, W: Float64Array, o: number, pairs: [number, n
 
 const scratch = new Float64Array(INFLUENCES);
 /** Normalize slots o..o+3 in place (Float64). False when it can't. */
-function normalizeAt(W: Float64Array, o: number, zeroEps: number) {
+export function normalizeAt(W: Float64Array, o: number, zeroEps: number) {
   for (let k = 0; k < INFLUENCES; k++) scratch[k] = W[o + k];
   if (!normalize4(scratch, zeroEps)) return false;
   for (let k = 0; k < INFLUENCES; k++) W[o + k] = scratch[k];
@@ -170,21 +170,8 @@ export function repairSkin(data: SkinData, steps: RepairStep[], topology: Topolo
   const maxRings = Math.max(1, Math.floor(options.zero?.maxRings ?? 2));
   const minNeighbours = Math.max(1, Math.floor(options.zero?.minNeighbours ?? 2));
 
-  // Float64 working state.
-  const I = new Float64Array(n * INFLUENCES);
-  const W = new Float64Array(n * INFLUENCES);
-  for (let i = 0; i < I.length; i++) I[i] = data.index[i];
-  for (let v = 0; v < n; v++) readWeightsAt(data.weight, data.weightLayout, v * INFLUENCES, W.subarray(v * INFLUENCES, v * INFLUENCES + INFLUENCES));
-  const W0 = W.slice();
-  const I0 = I.slice();
-
-  const selected = new Uint8Array(n);
-  if (!options.vertices) selected.fill(1);
-  else
-    for (let i = 0; i < options.vertices.length; i++) {
-      const v = options.vertices[i];
-      if (Number.isInteger(v) && v >= 0 && v < n) selected[v] = 1;
-    }
+  const { I, W } = decodeSkin(data);
+  const selected = selectionMask(n, options.vertices);
 
   const touched = new Uint8Array(n);
   const failed = new Map<number, Unrepaired>();
@@ -329,17 +316,47 @@ export function repairSkin(data: SkinData, steps: RepairStep[], topology: Topolo
     }
   }
 
-  // Vertices that failed any step go back to exactly how they were.
-  for (const v of failed.keys()) {
-    const o = v * INFLUENCES;
-    for (let k = 0; k < INFLUENCES; k++) {
-      I[o + k] = I0[o + k];
-      W[o + k] = W0[o + k];
-    }
-    touched[v] = 0;
-  }
+  return finishRepair(data, I, W, touched, failed, stepCounts, tol);
+}
 
-  // Encode touched vertices into copies of the original type; others keep their raw values.
+/** Float64 working copies of a skin: indices and weights (as three.js reads them). */
+export function decodeSkin(data: SkinData) {
+  const n = data.weight.length / INFLUENCES;
+  const I = new Float64Array(n * INFLUENCES);
+  const W = new Float64Array(n * INFLUENCES);
+  for (let i = 0; i < I.length; i++) I[i] = data.index[i];
+  for (let v = 0; v < n; v++) readWeightsAt(data.weight, data.weightLayout, v * INFLUENCES, W.subarray(v * INFLUENCES, v * INFLUENCES + INFLUENCES));
+  return { I, W };
+}
+
+/** 1 for each vertex a repair may change (all when `vertices` is null). */
+export function selectionMask(n: number, vertices?: ArrayLike<number> | null) {
+  const selected = new Uint8Array(n);
+  if (!vertices) selected.fill(1);
+  else
+    for (let i = 0; i < vertices.length; i++) {
+      const v = vertices[i];
+      if (Number.isInteger(v) && v >= 0 && v < n) selected[v] = 1;
+    }
+  return selected;
+}
+
+/**
+ * Turn Float64 working state into a RepairResult: vertices in `failed` are left
+ * exactly as they were in `data`, touched ones are encoded in the attribute's
+ * own type and checked again (an invalid one throws: nothing is applied).
+ */
+export function finishRepair(
+  data: SkinData,
+  I: Float64Array,
+  W: Float64Array,
+  touched: Uint8Array,
+  failed: Map<number, Unrepaired>,
+  stepCounts: Partial<Record<RepairStep, number>>,
+  tol: Tolerances,
+): RepairResult {
+  const n = data.weight.length / INFLUENCES;
+  for (const v of failed.keys()) touched[v] = 0;
   const after: SkinData = { ...data, index: data.index.slice() as SkinData["index"], weight: data.weight.slice() as SkinData["weight"] };
   const changed: number[] = [];
   const check = new Float64Array(INFLUENCES);
@@ -352,12 +369,11 @@ export function repairSkin(data: SkinData, steps: RepairStep[], topology: Topolo
     // Re-check what is actually stored.
     readWeightsAt(after.weight, after.weightLayout, o, check);
     for (let k = 0; k < INFLUENCES; k++) ci[k] = after.index[o + k];
-    if (!isValidVertex(ci, check, 0, boneCount, tol)) throw new Error(`${data.key.path}: repair produced an invalid vertex ${v} (bug) — nothing was applied`);
+    if (!isValidVertex(ci, check, 0, data.boneCount, tol)) throw new Error(`${data.key.path}: repair produced an invalid vertex ${v} (bug) — nothing was applied`);
     let same = true;
     for (let k = 0; k < INFLUENCES; k++) if (after.weight[o + k] !== data.weight[o + k] || after.index[o + k] !== data.index[o + k]) same = false;
     if (!same) changed.push(v);
   }
-
   return {
     key: data.key,
     before: data,

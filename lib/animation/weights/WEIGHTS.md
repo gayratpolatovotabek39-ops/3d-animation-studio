@@ -119,3 +119,48 @@ and **the same values as the backup** (nothing painted it since); otherwise it
 throws and writes nothing. It writes only changed vertices, into the original
 arrays (regular or interleaved), then sets `needsUpdate`. If anything throws
 while writing, every mesh already written is put back from its backup.
+
+## Smooth (`smooth.ts`)
+
+Laplacian smoothing: each iteration a vertex moves `strength` (0–1) toward the
+plain average of its neighbours' weights, for `iterations` (1–100) rounds.
+
+- **Neighbours** (`topology.ts`): edge neighbours of the vertex and of its
+  **seam twins**, plus their seam twins. A seam twin is a coincident vertex
+  that also shares an edge (what a UV / normal seam makes). Coincident
+  vertices of parts that only touch are *not* seam twins, so smoothing never
+  crosses disconnected geometry. Both copies of a seam vertex see the same
+  neighbours, so seam pairs that agreed before still agree after.
+- **Deterministic**: every iteration reads only the previous iteration's
+  values (Jacobi); renumbering the vertices gives the same result (tested).
+- The vertex's **own strongest bone stays** among its 4 influences; the 4
+  strongest are kept and normalized (exact integer sums).
+- Only fully valid vertices take part (as movers or neighbours); an invalid
+  selected vertex is left unchanged and reported.
+
+## Mirror (`mirror.ts`)
+
+Copies weights from one side of a plane (`axis`, `center`, `direction`
+`+to-` / `-to+`) to the other, swapping each bone for its mirror bone.
+
+**Bone pairs** (`mirrorBoneMap`): an explicit map (either direction; a name
+mapped to itself marks a center bone) wins; otherwise naming conventions:
+`Left`/`Right` (any case: `mixamorigLeftArm`, `left_hand`, `LEFT_EYE`), a
+single `L`/`R` between separators (`hand.L`, `thigh_l`, `L_Foot`, `Leg-R`),
+or a capital `L`/`R` ending a name (`upperArmL`). A name with no side is a
+center bone. Never guessed:
+
+| Case | Result |
+|---|---|
+| side bone, no bone with the mirror name | `missing` |
+| several existing bones fit (conventions disagree), a bone given two partners, a repeated bone name, or a pair that is not mutual | `ambiguous` |
+| explicit map names a bone not in the skeleton | `missing` |
+
+**Vertices**: each target-side vertex needs exactly one mirror point within
+`tol` (default 1e-4 of the bounding-box diagonal). Left unchanged and reported
+when: no vertex there; several different points there; coincident vertices
+there with different weights; the source vertex is invalid; or it uses a bone
+with no mirror. Vertices on the plane are not changed.
+
+Both return a `RepairResult`: commit, stale check, rollback and restore are
+the same as for the other repairs.

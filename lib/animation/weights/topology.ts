@@ -6,6 +6,10 @@
  * - edge neighbours: vertices that share a triangle edge;
  * - twins: vertices at the same position (UV / normal seams split one point
  *   of the surface into several vertices). A twin is the same point.
+ * - seam twins: twins that also share an edge (a neighbour of one is, or is
+ *   at the same place as, a neighbour of the other). A UV seam gives these;
+ *   two separate parts that only touch at a point do not. Smoothing crosses
+ *   seam twins only, so it never spreads across disconnected geometry.
  *
  * Read-only: it reads the position and index attributes.
  */
@@ -19,6 +23,9 @@ export interface Topology {
   /** Twins, CSR in the same form (sorted, v itself excluded). */
   twinStart: Int32Array;
   twin: Int32Array;
+  /** Seam twins, CSR in the same form. */
+  seamStart: Int32Array;
+  seam: Int32Array;
 }
 
 interface PosLike {
@@ -109,5 +116,25 @@ export function buildTopology(geo: BufferGeometry, weldEps?: number): Topology {
         }
   }
   const t = csr(n, tw);
-  return { count: n, adjStart: e.start, adj: e.list, twinStart: t.start, twin: t.list };
+
+  // Seam twins: v and its twin u share an edge.
+  const sm: number[] = [];
+  const near = new Set<number>();
+  for (let v = 0; v < n; v++)
+    for (let i = t.start[v]; i < t.start[v + 1]; i++) {
+      const u = t.list[i];
+      near.clear();
+      for (let j = e.start[u]; j < e.start[u + 1]; j++) {
+        const b = e.list[j];
+        near.add(b);
+        for (let k = t.start[b]; k < t.start[b + 1]; k++) near.add(t.list[k]);
+      }
+      for (let j = e.start[v]; j < e.start[v + 1]; j++)
+        if (near.has(e.list[j])) {
+          sm.push(v, u);
+          break;
+        }
+    }
+  const sq = csr(n, sm);
+  return { count: n, adjStart: e.start, adj: e.list, twinStart: t.start, twin: t.list, seamStart: sq.start, seam: sq.list };
 }
