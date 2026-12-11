@@ -1,0 +1,144 @@
+/**
+ * Weight Validator / Weight Repair — shared types.
+ *
+ * Plain data only (no three.js objects), so everything here can be posted to a
+ * worker, stored in the project file, or kept in a Zustand store.
+ * See WEIGHTS.md for the number formats and rounding rules.
+ */
+
+/** Influences per vertex. three.js skinning reads exactly one vec4 per vertex. */
+export const INFLUENCES = 4;
+
+// ---------- attribute layout ----------
+
+/** Element type of a skin attribute's typed array. */
+export type SkinArrayKind = "f32" | "f64" | "u8" | "u16" | "u32" | "i8" | "i16" | "i32";
+
+/** How a skinIndex / skinWeight attribute is stored. A repair writes back in this same layout. */
+export interface SkinLayout {
+  kind: SkinArrayKind;
+  /** BufferAttribute.normalized: integers are read as 0..1 (q / max) by three.js and WebGL. */
+  normalized: boolean;
+  itemSize: number;
+}
+
+// ---------- validation ----------
+
+export type Severity = "error" | "warning" | "info";
+
+export type WeightIssueKind =
+  | "nan"
+  | "infinite"
+  | "negative"
+  | "zero-sum"
+  | "bad-sum"
+  | "bad-bone-index"
+  | "duplicate-bone"
+  | "too-many-influences"
+  | "missing-skinIndex"
+  | "missing-skinWeight"
+  | "bad-format"
+  | "count-mismatch"
+  | "malformed";
+
+/**
+ * Identity of one skinned mesh inside a model. Hashes are filled in by the
+ * override stage (7); validation only needs path / order / vertexCount.
+ */
+export interface MeshKey {
+  /** Names from the model root down to the mesh, with a sibling index where names repeat (e.g. "Armature/Body#0"). */
+  path: string;
+  /** Position in a depth-first traversal of the model's skinned meshes. */
+  order: number;
+  vertexCount: number;
+}
+
+export interface WeightIssue {
+  mesh: MeshKey;
+  /** Vertex index, or null for a whole-mesh problem (missing attribute, bad format…). */
+  vertex: number | null;
+  /** Bone index (into the mesh skeleton), when the problem is one influence. */
+  bone: number | null;
+  /** Slot 0..3 of the vec4, when the problem is one influence. */
+  slot: number | null;
+  kind: WeightIssueKind;
+  severity: Severity;
+  /** The value that was found (a number, or a short description). */
+  value: number | string;
+  /** Recommended correction, for the user. */
+  fix: string;
+}
+
+/** Floating-point tolerances (all configurable). */
+export interface Tolerances {
+  /** |sum - 1| above this is "bad-sum". */
+  sumEps: number;
+  /** Sum at or below this is "zero-sum". */
+  zeroEps: number;
+  /** An influence at or below this counts as no influence. */
+  minInfluence: number;
+}
+
+export const DEFAULT_TOLERANCES: Tolerances = {
+  sumEps: 1e-3,
+  zeroEps: 1e-6,
+  minInfluence: 1e-6,
+};
+
+export interface MeshSummary {
+  mesh: MeshKey;
+  vertices: number;
+  validVertices: number;
+  boneCount: number;
+  weightLayout: SkinLayout | null;
+  indexLayout: SkinLayout | null;
+}
+
+export interface ValidationReport {
+  meshes: MeshSummary[];
+  totalVertices: number;
+  validVertices: number;
+  errorCount: number;
+  byKind: Partial<Record<WeightIssueKind, number>>;
+  /** Detailed list, capped (see `truncated`); counts in byKind are always complete. */
+  issues: WeightIssue[];
+  truncated: boolean;
+  /** Per mesh (MeshKey.path): 1 = vertex has a problem. For the viewport overlay. */
+  badVertices: Record<string, Uint8Array>;
+}
+
+// ---------- repair data ----------
+
+/**
+ * Skin data of one mesh, copied out of its attributes (never the attribute's
+ * own buffer: it is safe to transfer to a worker).
+ */
+export interface SkinData {
+  key: MeshKey;
+  boneCount: number;
+  index: Uint8Array | Uint16Array | Uint32Array | Float32Array;
+  weight: Float32Array | Uint8Array | Uint16Array;
+  indexLayout: SkinLayout;
+  weightLayout: SkinLayout;
+}
+
+export type RepairOp =
+  | { op: "normalize" }
+  | { op: "limit"; max: number }
+  | { op: "smooth"; strength: number; iterations: number; protectAbove: number }
+  | { op: "mirror"; axis: "x" | "y" | "z"; from: "L" | "R"; boneMap: Record<string, string>; tol: number }
+  | { op: "removeInvalid" };
+
+export interface RepairRequest {
+  ops: RepairOp[];
+  meshes: MeshKey[] | "all";
+  /** Only these vertices (per mesh path), where the op supports it. */
+  vertices?: Record<string, Uint32Array>;
+}
+
+/** One history step: the arrays of the meshes it changed, as they were before it. */
+export interface WeightSnapshot {
+  label: string;
+  time: number;
+  data: SkinData[];
+}
