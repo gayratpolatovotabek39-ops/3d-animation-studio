@@ -7,6 +7,7 @@ import { AudioTab } from "./AudioTab";
 import { useAudioStore } from "@/store/audioStore";
 import { AnimationTab } from "./AnimationTab";
 import { BonesTab } from "./BonesTab";
+import { FaceTab, FaceTabIcon } from "./FaceTab";
 import { BoneSection } from "@/components/rig/BoneSection";
 import { Panel } from "@/components/ui/Panel";
 import { useSelectedObject } from "@/hooks/useSelectedObject";
@@ -16,7 +17,7 @@ import { MaterialTab } from "./MaterialTab";
 import { ObjectTab } from "./ObjectTab";
 import { WorldTab } from "./WorldTab";
 
-type TabId = "object" | "material" | "light" | "animation" | "bones" | "camera" | "audio" | "world";
+type TabId = "object" | "material" | "light" | "animation" | "bones" | "face" | "camera" | "audio" | "world";
 
 interface TabDef {
   id: TabId;
@@ -81,6 +82,14 @@ function getTabs(obj: SceneObject | undefined): TabDef[] {
         icon: Bone,
         className: "text-[#9be22d]",
         render: () => <BonesTab key={obj.id} obj={obj} />,
+      });
+      // 🙂 Facial animation: expressions, blinking, expression editor.
+      tabs.push({
+        id: "face",
+        label: "Yuz (Face)",
+        icon: FaceTabIcon,
+        className: "text-[#f7b267]",
+        render: () => <FaceTab key={obj.id} obj={obj} />,
       });
     } else {
       tabs.push({
