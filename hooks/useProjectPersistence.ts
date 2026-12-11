@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { applyProject, autosave, loadAutosave, newProject, openProjectFile, saveProject } from "@/lib/project";
+import { autosave, loadAutosave, newProject, openProjectData, openProjectFile, pruneUnusedModels, saveProject } from "@/lib/project";
 import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
@@ -32,7 +32,14 @@ export function useProjectPersistence() {
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     loadAutosave()
-      .then((p) => p && applyProject(p))
+      .then(async (p) => {
+        if (p) {
+          await openProjectData(p);
+          await autosave(); // old autosaves held models as data URLs: store the lighter form now
+        }
+        // Only after a good restore: drop stored model files nothing uses any more.
+        pruneUnusedModels().catch(() => {});
+      })
       .catch(() => {}) // a broken autosave just means starting fresh
       .finally(() => (ready = true));
 

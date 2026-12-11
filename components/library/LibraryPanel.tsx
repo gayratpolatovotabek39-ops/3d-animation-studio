@@ -25,6 +25,7 @@ import { useRef, useState, type ChangeEvent } from "react";
 import { Panel } from "@/components/ui/Panel";
 import { LibrarySection } from "./LibrarySection";
 import { PeopleSection } from "./PeopleSection";
+import { isMemoryOnly } from "@/lib/models/blobStore";
 import { createModelAsset, MODEL_ACCEPT } from "@/lib/models/modelLoader";
 import { useAssetStore } from "@/store/assetStore";
 import { ENV_ASSET_LABELS, ENV_ASSET_TYPES } from "@/lib/assets/environment";
@@ -148,6 +149,9 @@ function MyModels() {
       const asset = await createModelAsset(file);
       putModel(asset);
       addModelInstance(asset.id);
+      if (isMemoryOnly(asset.sources[0].blobId)) {
+        setError("Browser storage is full, so this model is only kept until you close the page. Use File › Save to keep it.");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load that model.");
     } finally {
@@ -166,6 +170,7 @@ function MyModels() {
         {busy ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
         {busy ? "Loading…" : "Import model (.glb .gltf .fbx)"}
       </button>
+      <p className="mt-0.5 text-center text-[10px] text-ed-muted">Up to 1 GB · big files take a while</p>
       <input ref={fileRef} type="file" accept={MODEL_ACCEPT} className="hidden" onChange={onFile} />
       {error && <p className="mt-1 text-[10px] text-red-300">{error}</p>}
       {mine.length > 0 && (

@@ -2,17 +2,33 @@ import { useAssetStore } from "@/store/assetStore";
 import { useEditorStore } from "@/store/editorStore";
 import { createDefaultScene, useSceneStore } from "@/store/sceneStore";
 import { useSelectionStore } from "@/store/selectionStore";
+import { getBlob, pruneBlobs, putBlob } from "@/lib/models/blobStore";
+import { moveInlineSourcesToBlobs } from "@/lib/models/modelLoader";
 import type { ModelAsset, SceneObject, TextureAsset, WorldSettings } from "@/types/scene";
 
 /**
- * Save / load. A project is one JSON file holding the scene, the timeline
- * settings and every user asset (image textures and models as data URLs),
- * so it opens anywhere with nothing else needed.
+ * Save / load. A project is one file holding the scene, the timeline settings
+ * and every user asset, so it opens anywhere with nothing else needed.
+ *
+ * Without imported models it is plain JSON (.studio.json). With them it is a
+ * bundle (.studio): "STUDIOPK", a uint32 header length, the JSON header, then
+ * the model files' bytes back to back. Model files can be up to 1 GB, too big
+ * for a JSON string, so they are never base64-encoded; opening reads only the
+ * header and hands slices of the file to browser storage.
  */
 
 const FORMAT = "3d-animation-studio";
 const VERSION = 1;
 export const PROJECT_EXT = ".studio.json";
+export const BUNDLE_EXT = ".studio";
+const MAGIC = "STUDIOPK";
+
+interface BundleEntry {
+  id: string;
+  /** Bytes from the end of the header. */
+  offset: number;
+  size: number;
+}
 
 export interface ProjectFile {
   format: typeof FORMAT;
@@ -37,6 +53,20 @@ export function serializeProject(): ProjectFile {
     timeline: { frameStart: ed.frameStart, frameEnd: ed.frameEnd, fps: ed.fps },
     assets: { textures: Object.values(textures).filter((t) => t.kind === "image"), models: Object.values(models) },
   };
+}
+
+/** Blob ids a project's models use. */
+function blobIds(models: ModelAsset[] | undefined): string[] {
+  return [...new Set((models ?? []).flatMap((m) => m.sources.flatMap((s) => (s.blobId ? [s.blobId] : []))))];
+}
+
+/** applyProject, after moving old data-URL models into blob storage. */
+export async function openProjectData(data: unknown) {
+  const p = data as Partial<ProjectFile> | null;
+  if (p?.assets && Array.isArray(p.assets.models)) {
+    p.assets = { ...p.assets, models: await moveInlineSourcesToBlobs(p.assets.models) };
+  }
+  applyProject(p);
 }
 
 /** Put a project into the editor. Throws with a readable message if it isn't one. */
@@ -96,8 +126,39 @@ let fileHandle: SaveHandle | null = null;
 
 const safeName = (name: string) => name.replace(/[\\/:*?"<>|]+/g, "_").trim() || "project";
 
-function toBlob() {
-  return new Blob([JSON.stringify(serializeProject())], { type: "application/json" });
+/** The project as a file: JSON, or a bundle when it has imported models. */
+async function toBlob(): Promise<{ blob: Blob; bundled: boolean }> {
+  const project = serializeProject();
+  const ids = blobIds(project.assets.models);
+  if (!ids.length) return { blob: new Blob([JSON.stringify(project)], { type: "application/json" }), bundled: false };
+
+  const blobs = await Promise.all(ids.map(getBlob));
+  let offset = 0;
+  const bundle: BundleEntry[] = ids.map((id, i) => {
+    const e = { id, offset, size: blobs[i].size };
+    offset += blobs[i].size;
+    return e;
+  });
+  const header = new TextEncoder().encode(JSON.stringify({ ...project, bundle }));
+  const len = new Uint8Array(4);
+  new DataView(len.buffer).setUint32(0, header.length, true);
+  // Blob parts are referenced, not copied, so a 1 GB model costs no extra memory here.
+  return { blob: new Blob([MAGIC, len, header, ...blobs], { type: "application/octet-stream" }), bundled: true };
+}
+
+/** Read a project file (JSON or bundle); bundled models go to browser storage. */
+async function readProjectFile(file: Blob): Promise<unknown> {
+  const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  if (head.length < 12 || new TextDecoder().decode(head.subarray(0, 8)) !== MAGIC) return JSON.parse(await file.text());
+  const len = new DataView(head.buffer).getUint32(8, true);
+  const data = JSON.parse(await file.slice(12, 12 + len).text()) as Partial<ProjectFile> & { bundle?: BundleEntry[] };
+  const start = 12 + len;
+  for (const e of data.bundle ?? []) {
+    if (start + e.offset + e.size > file.size) throw new Error("The project file is incomplete (a model is cut off).");
+    await putBlob(file.slice(start + e.offset, start + e.offset + e.size), e.id);
+  }
+  delete data.bundle;
+  return data;
 }
 
 function download(blob: Blob, fileName: string) {
@@ -111,18 +172,28 @@ function download(blob: Blob, fileName: string) {
 export async function saveProject(saveAs = false) {
   const picker = (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
   const name = safeName(useEditorStore.getState().projectName);
-  if (!picker) return download(toBlob(), `${name}${PROJECT_EXT}`);
+  if (!picker) {
+    const { blob, bundled } = await toBlob();
+    return download(blob, `${name}${bundled ? BUNDLE_EXT : PROJECT_EXT}`);
+  }
 
   try {
+    const bundled = blobIds(Object.values(useAssetStore.getState().models)).length > 0;
     if (!fileHandle || saveAs) {
       fileHandle = await picker({
-        suggestedName: `${name}${PROJECT_EXT}`,
-        types: [{ description: "Studio project", accept: { "application/json": [".json"] } }],
+        suggestedName: `${name}${bundled ? BUNDLE_EXT : PROJECT_EXT}`,
+        types: [
+          {
+            description: "Studio project",
+            accept: bundled ? { "application/octet-stream": [BUNDLE_EXT] } : { "application/json": [".json"] },
+          },
+        ],
       });
-      useEditorStore.getState().setProjectName(fileHandle.name.replace(/(\.studio)?\.json$/i, ""));
+      useEditorStore.getState().setProjectName(fileHandle.name.replace(/\.studio(\.json)?$|\.json$/i, ""));
     }
+    const { blob } = await toBlob();
     const w = await fileHandle.createWritable();
-    await w.write(toBlob());
+    await w.write(blob);
     await w.close();
   } catch (err) {
     if ((err as DOMException)?.name !== "AbortError") throw err; // user cancelled the dialog
@@ -132,12 +203,12 @@ export async function saveProject(saveAs = false) {
 /** Ask for a project file and open it. Resolves false if the user cancelled. */
 export function openProjectFile(): Promise<boolean> {
   return new Promise((resolve, reject) => {
-    const input = Object.assign(document.createElement("input"), { type: "file", accept: ".json" });
+    const input = Object.assign(document.createElement("input"), { type: "file", accept: `.json,${BUNDLE_EXT}` });
     input.onchange = async () => {
       const file = input.files?.[0];
       if (!file) return resolve(false);
       try {
-        applyProject(JSON.parse(await file.text()));
+        await openProjectData(await readProjectFile(file));
         fileHandle = null;
         resolve(true);
       } catch (err) {
@@ -146,6 +217,11 @@ export function openProjectFile(): Promise<boolean> {
     };
     input.click();
   });
+}
+
+/** Free browser storage taken by model files the open project no longer uses. */
+export function pruneUnusedModels() {
+  return pruneBlobs(new Set(blobIds(Object.values(useAssetStore.getState().models))));
 }
 
 // ---------- autosave (IndexedDB: has room for models, unlike localStorage) ----------

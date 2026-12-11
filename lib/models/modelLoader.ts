@@ -3,14 +3,16 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import type { ClipInfo, ModelAsset, ModelFormat, ModelSource } from "@/types/scene";
+import { getBlob, putBlob } from "./blobStore";
 
 /**
- * Loading user-imported models. Files are kept as data URLs inside the
- * project; parsed results are cached per asset so every instance shares them.
+ * Loading user-imported models. Files are kept as Blobs in browser storage
+ * (see blobStore) and bundled into saved project files; parsed results are
+ * cached per file so every instance (and every added animation) shares them.
  */
 
 export const MODEL_ACCEPT = ".glb,.gltf,.fbx";
-export const MAX_MODEL_BYTES = 80 * 1024 * 1024;
+export const MAX_MODEL_BYTES = 1024 * 1024 * 1024; // 1 GB
 
 interface ParsedSource {
   scene: Object3D;
@@ -30,8 +32,24 @@ export function formatFromName(fileName: string): ModelFormat | null {
   return null;
 }
 
-async function parseSource(source: ModelSource): Promise<ParsedSource> {
-  const buffer = await (await fetch(source.src)).arrayBuffer();
+const parsedCache = new Map<string, Promise<ParsedSource>>();
+
+/** Parse each file only once: a 1 GB model must not be read again when an animation is added. */
+function parseSource(source: ModelSource): Promise<ParsedSource> {
+  const key = source.blobId ?? source.src;
+  let p = parsedCache.get(key);
+  if (!p) {
+    p = parseSourceUncached(source);
+    parsedCache.set(key, p);
+    p.catch(() => parsedCache.delete(key)); // let a failed load be retried
+  }
+  return p;
+}
+
+async function parseSourceUncached(source: ModelSource): Promise<ParsedSource> {
+  const buffer = source.blobId
+    ? await (await getBlob(source.blobId)).arrayBuffer()
+    : await (await fetch(source.src)).arrayBuffer();
   if (source.format === "fbx") {
     const group = new FBXLoader().parse(buffer, "");
     return { scene: group, animations: group.animations };
@@ -128,20 +146,33 @@ export function inPlaceClip(clip: AnimationClip): AnimationClip {
   return c;
 }
 
-function readDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result));
-    r.onerror = () => reject(new Error("Could not read the file."));
-    r.readAsDataURL(file);
-  });
-}
+export const formatBytes = (n: number) =>
+  n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`;
 
 async function fileToSource(file: File): Promise<ModelSource> {
   const format = formatFromName(file.name);
   if (!format) throw new Error("Use a .glb, .gltf (single file) or .fbx file.");
-  if (file.size > MAX_MODEL_BYTES) throw new Error("File is larger than 80 MB.");
-  return { name: file.name, format, src: await readDataUrl(file) };
+  if (file.size > MAX_MODEL_BYTES) throw new Error(`File is ${formatBytes(file.size)}; the limit is 1 GB.`);
+  // Copied into browser storage, so the project still opens if the original file moves.
+  const blobId = await putBlob(file);
+  return { name: file.name, format, src: "", blobId, size: file.size };
+}
+
+/** Old projects kept files as data URLs; move them to blob storage (smaller autosaves). */
+export async function moveInlineSourcesToBlobs(models: ModelAsset[]): Promise<ModelAsset[]> {
+  return Promise.all(
+    models.map(async (m) => {
+      if (!m.sources.some((s) => s.src.startsWith("data:"))) return m;
+      const sources = await Promise.all(
+        m.sources.map(async (s) => {
+          if (!s.src.startsWith("data:")) return s;
+          const blob = await (await fetch(s.src)).blob();
+          return { name: s.name, format: s.format, src: "", blobId: await putBlob(blob), size: blob.size };
+        }),
+      );
+      return { ...m, sources };
+    }),
+  );
 }
 
 /** Read and analyse a model file: size it sensibly and list its animations. */

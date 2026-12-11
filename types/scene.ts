@@ -132,8 +132,15 @@ export type ModelFormat = "gltf" | "fbx";
 export interface ModelSource {
   name: string;
   format: ModelFormat;
-  /** Data URL, so projects stay self-contained for save/load. */
+  /**
+   * URL of a bundled model (/public), or a data URL in older projects.
+   * Empty for imported files, which are stored by `blobId`.
+   */
   src: string;
+  /** Imported file kept in browser storage (lib/models/blobStore); saved files bundle it. */
+  blobId?: string;
+  /** File size in bytes, for imported files. */
+  size?: number;
 }
 
 /** Info about one animation clip available on a model asset. */
