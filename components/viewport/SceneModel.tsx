@@ -22,6 +22,9 @@ import { useShallow } from "zustand/react/shallow";
 import { RigMarkers } from "@/components/rig/RigMarkers";
 import { BoneOverlay } from "@/components/rig/BoneOverlay";
 import { applyBoneKeys } from "@/lib/animation/boneKeys";
+import { applyFace, bindFace, resetFace, type FaceBinding } from "@/lib/face/faceRig";
+import { faceAt, seedOf } from "@/lib/face/evaluate";
+import { CHANNEL_COUNT } from "@/lib/face/channels";
 import { bodyJoints, publishBodyJoints } from "@/lib/animation/bodyPose";
 import { insidePoint, tryPickBone } from "@/lib/animation/bonePick";
 import { useEditorStore } from "@/store/editorStore";
@@ -78,12 +81,14 @@ function useStripAnimation(
   headH: number,
   /** Placing hand-made bones: no clips, the model as it stands in its file (where the bones are built). */
   still = false,
+  face: FaceBinding | null = null,
 ) {
   const frame = useEditorStore((s) => s.currentFrame);
   const fps = useEditorStore((s) => s.fps);
   const invalidate = useThree((s) => s.invalidate);
   const motions = useAssetStore((s) => s.motions);
   const mixer = useMemo(() => new AnimationMixer(root), [root]);
+  const faceBuffer = useMemo(() => new Float32Array(CHANNEL_COUNT), []);
   // Each node of this copy paired with the file's own node (same tree), to put the file's pose back.
   const filePose = useMemo(() => {
     const mine: Object3D[] = [], theirs: Object3D[] = [];
@@ -182,10 +187,15 @@ function useStripAnimation(
       const pose = lookPoseAt(obj, lookTargets, frame, fps, headH);
       if (pose) applyLook(root, loaded.look, pose);
     }
+    // 🙂 Face (expressions + blinking) on top of the body; it owns only the morphs / facial bones it maps.
+    if (face) {
+      if (!rigging && !still && obj.face?.enabled) applyFace(face, faceAt(obj.face, frame, fps, seedOf(obj.id), faceBuffer));
+      else resetFace(face);
+    }
     // 🧍 Hand posing (Pose Mode): head, arms, legs turned on the timeline, on top of everything.
     if (!rigging && !still) applyBoneKeys(root, bodyJoints(root).map((j) => j.name), obj.boneKeys, frame);
     invalidate();
-  }, [mixer, root, loaded, motions, obj, frame, fps, invalidate, rigging, restClip, lookTargets, headH, still, filePose]);
+  }, [mixer, root, loaded, motions, obj, frame, fps, invalidate, rigging, restClip, lookTargets, headH, still, filePose, face, faceBuffer]);
 }
 
 /** Wings, tails…: the user's extra bone chains flap / sway / swing on top of the animation. */
@@ -292,7 +302,9 @@ function ModelContent({ asset, obj, selected }: { asset: ModelAsset; obj: ModelO
   }, [obj.id, loaded.look, headH]);
   const lookTargets = useLookTargets(obj);
   // Auto-rig joints sit in the bind pose; hand-placed bones in the file's own pose.
-  useStripAnimation(root, loaded, obj, rigging, asset.restClip, lookTargets, headH, restPose && !rigging);
+  // 🙂 This copy's face controls (none when the model has no blendshapes / facial bones).
+  const face = useMemo(() => (loaded.face && (loaded.face.morphs.length || loaded.face.bones.length) ? bindFace(root, loaded.face) : null), [root, loaded]);
+  useStripAnimation(root, loaded, obj, rigging, asset.restClip, lookTargets, headH, restPose && !rigging, face);
   // The body's bones, for the Pose panel (auto-rigged models get them a little later).
   useEffect(() => {
     publishBodyJoints(obj.id, bodyJoints(root));
