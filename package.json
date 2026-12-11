@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "export": "node -e \"process.env.STATIC_EXPORT=1;require('child_process').execSync('next build',{stdio:'inherit',env:process.env})\""
+    "export": "node -e \"process.env.STATIC_EXPORT=1;require('child_process').execSync('next build',{stdio:'inherit',env:process.env})\"",
+    "test": "vitest run"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",
@@ -33,6 +34,7 @@
     "eslint": "^10",
     "eslint-config-next": "16.5.0",
     "tailwindcss": "4.3.3",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^4.1.12"
   }
 }
