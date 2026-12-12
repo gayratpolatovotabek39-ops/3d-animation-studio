@@ -5,6 +5,7 @@ import { Canvas, useFrame, useThree, type RootState } from "@react-three/fiber";
 import { registerThree } from "@/lib/render/exporter";
 import { BloomRenderer } from "@/lib/render/bloom";
 import {
+  AdaptiveDpr,
   Environment,
   GizmoHelper,
   GizmoViewport,
@@ -17,6 +18,7 @@ import { useEditorStore } from "@/store/editorStore";
 import { useSceneStore } from "@/store/sceneStore";
 import { useSelectionStore } from "@/store/selectionStore";
 import { BoxSelect } from "./BoxSelect";
+import { PerfGovernor } from "./PerfGovernor";
 import { CameraView } from "./SceneCamera";
 import { SceneObjects } from "./SceneObjects";
 import { Trajectories } from "./Trajectories";
@@ -142,7 +144,9 @@ export default function Viewport() {
         shadows
         // Editor scenes are mostly static: only render when something changes.
         frameloop="demand"
-        dpr={[1, 2]}
+        // Sharp but not 4K-heavy; drops further while the view moves (PerfGovernor).
+        dpr={[1, 1.5]}
+        performance={{ min: 0.5, debounce: 250 }}
         camera={{ position: [6, 4.5, 6], fov: 45, near: 0.1, far: 1000 }}
         // Clicking empty space deselects (R3F only fires this for clicks, not orbit drags).
         // Shift+click on empty space keeps the selection.
@@ -154,6 +158,8 @@ export default function Viewport() {
         }}
       >
         <RenderBridge />
+        <AdaptiveDpr />
+        <PerfGovernor />
         <ThreeGetter targetRef={three} />
         <CameraView />
         <World />
