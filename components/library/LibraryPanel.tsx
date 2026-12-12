@@ -27,7 +27,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useRef, useState, type ChangeEvent } from "react";
 import { Panel } from "@/components/ui/Panel";
 import { LibrarySection } from "./LibrarySection";
 import { MotionsSection } from "./MotionsSection";
@@ -36,6 +36,8 @@ import { PropsSection } from "./PropsSection";
 import { MonstersSection } from "./MonstersSection";
 import { EffectModelsSection } from "./EffectModelsSection";
 import { VehiclesSection } from "./VehiclesSection";
+import { ModelFolderList, SaveToFolderButton } from "./ModelFolders";
+import { useModelFolders } from "@/lib/models/modelFolders";
 import { createModelAsset, MODEL_ACCEPT } from "@/lib/models/modelLoader";
 import { useAssetStore } from "@/store/assetStore";
 import { ENV_ASSET_LABELS, ENV_ASSET_TYPES } from "@/lib/assets/environment";
@@ -173,6 +175,16 @@ function MyModels() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const message = useCallback((msg: string, isError?: boolean) => {
+    if (isError) {
+      setError(msg);
+      setNote(null);
+    } else {
+      setNote(msg);
+      setError(null);
+    }
+  }, []);
   const mine = Object.values(models).filter((m) => !m.id.startsWith("tree:") && !m.id.startsWith("person:") && !m.id.startsWith("vehicle:")); // trees have their own section
 
   const onFile = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -185,6 +197,12 @@ function MyModels() {
       const asset = await createModelAsset(file);
       putModel(asset);
       addModelInstance(asset.id);
+      // A folder is open: the new model is saved into it too.
+      const folders = useModelFolders.getState();
+      if (folders.openId) {
+        await folders.saveToFolder(folders.openId, asset);
+        message(`✔ «${asset.name}» «${folders.folders.find((f) => f.id === folders.openId)?.name}» papkasiga saqlandi.`);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load that model.");
     } finally {
@@ -206,23 +224,27 @@ function MyModels() {
       <p className="mt-0.5 text-center text-[10px] text-ed-muted">Up to 1 GB · big files take a while</p>
       <input ref={fileRef} type="file" accept={MODEL_ACCEPT} className="hidden" onChange={onFile} />
       {error && <p className="mt-1 text-[10px] text-red-300">{error}</p>}
+      {note && <p className="mt-1 text-[10px] text-green-300">{note}</p>}
       {mine.length > 0 && (
         <div className="mt-1.5 grid grid-cols-3 gap-1.5">
           {mine.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => addModelInstance(m.id)}
-              title={`Add ${m.name} (${m.clips.length} animations)`}
-              className="flex aspect-square flex-col items-center justify-center gap-1 rounded border border-ed-border bg-ed-field px-1 text-ed-text hover:border-ed-accent hover:bg-ed-hover"
-            >
-              <PersonStanding size={18} strokeWidth={1.5} />
-              <span className="w-full truncate text-center text-[10px] leading-none">{m.name}</span>
-              <span className="text-[9px] leading-none text-ed-muted">{m.clips.length} anim</span>
-            </button>
+            <div key={m.id} className="relative">
+              <button
+                type="button"
+                onClick={() => addModelInstance(m.id)}
+                title={`Add ${m.name} (${m.clips.length} animations)`}
+                className="flex aspect-square w-full flex-col items-center justify-center gap-1 rounded border border-ed-border bg-ed-field px-1 text-ed-text hover:border-ed-accent hover:bg-ed-hover"
+              >
+                <PersonStanding size={18} strokeWidth={1.5} />
+                <span className="w-full truncate text-center text-[10px] leading-none">{m.name}</span>
+                <span className="text-[9px] leading-none text-ed-muted">{m.clips.length} anim</span>
+              </button>
+              {!m.id.includes(":") && <SaveToFolderButton asset={m} onDone={message} />}
+            </div>
           ))}
         </div>
       )}
+      <ModelFolderList onMessage={message} />
     </LibrarySection>
   );
 }
