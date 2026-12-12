@@ -186,10 +186,16 @@ function structuralBones(objs: Object3D[]): Keyed | null {
     if (Math.min(...xs) < 0 && Math.max(...xs) > 0 && (!fork || sub(o).length > sub(fork).length)) fork = o;
   }
   if (!fork) return null;
+  // The legs: the two chains from the fork that reach lowest. Other chains that
+  // also hang down (coat tails, skirts, capes) don't hide the spine.
+  const legKids = downKids(fork)
+    .sort((a, b) => minY(a) - minY(b))
+    .slice(0, 2);
+  const notUp = (o: Object3D) => (o === fork ? legKids : downKids(o).filter((c) => !sub(c).includes(fork!)));
   // Hips: the fork, or the nearest node above it where the spine leaves upwards.
   const upKid = (o: Object3D) =>
     kids(o)
-      .filter((c) => maxY(c) > P(o).y + 0.2 * H && !downKids(o).includes(c))
+      .filter((c) => maxY(c) > P(o).y + 0.2 * H && !notUp(o).includes(c))
       .sort((a, b) => maxY(b) - maxY(a))[0];
   let hips: Object3D | null = fork;
   while (hips && !upKid(hips)) hips = hips.parent && inRig.has(hips.parent) ? hips.parent : null;
@@ -214,10 +220,7 @@ function structuralBones(objs: Object3D[]): Keyed | null {
   };
 
   const byKey = new Map<string, Object3D>();
-  const legs = downKids(fork)
-    .sort((a, b) => minY(a) - minY(b))
-    .slice(0, 2)
-    .map((c) => chain(c, (k) => -minY(k)));
+  const legs = legKids.map((c) => chain(c, (k) => -minY(k)));
 
   // Facing: toes point forward. Default +Z (left = +X).
   let facing = 1;
@@ -259,6 +262,8 @@ function structuralBones(objs: Object3D[]): Keyed | null {
       const r = reachFrom(P(n))(c);
       const far = sub(c).reduce((a, b) => (P(b).distanceTo(P(n)) > P(a).distanceTo(P(n)) ? b : a));
       if (r < 0.2 * H || Math.abs(P(far).x - hx) < 0.05 * H || sub(c).length < 3) continue;
+      // A branch hanging far below the hips is a coat tail, skirt or cape, not an arm.
+      if (P(far).y < P(hips).y - 0.2 * H) continue;
       const side = sideOf(P(far).x);
       // The longest branch on each side is the arm (hair, capes, breasts are shorter).
       if (!arms.has(side) || r > arms.get(side)!.reach) arms.set(side, { root: c, at: i - 1, reach: r });
